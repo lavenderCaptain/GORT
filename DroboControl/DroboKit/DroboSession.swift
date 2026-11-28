@@ -311,10 +311,16 @@ public actor DroboClient {
     /// Adds a new thin-provisioned iSCSI volume (LUN) of the given `maxCapacityBytes`.
     ///
     /// Wire flow (verified against DDService64d `PNPManager::AddESALUN` / eCmdAddVolume @ 0x3c):
-    ///   1. MODE SELECT sub-page 0x07 (ESALUNInfo2) carrying a fresh 0x13 record.
+    ///   1. MODE SELECT sub-page 0x04 (ESALUNInfo v1) carrying a fresh 0x13 record.
+    ///      B810i fw 2.0.1 implements the v1 LUN page and hangs on 0x07 (ESALUNInfo2),
+    ///      so the LUN slot is allocated through the page this generation serves.
     ///   2. MODE SELECT sub-page 0x15 (ESALUNMappingInfo) to register the IQN mapping.
     ///   3. (optional) MODE SELECT sub-page 0x0d (ESASetLUNName) to name the volume.
     /// The firmware then allocates the protected-pool reservation and the LUN becomes visible.
+    ///
+    /// NOTE: the write path is not yet verified against live firmware and stays behind
+    /// the read-only gate; see `analysis/tm_socket_protocol_ref.md` + protocol notes
+    /// for which subpages this firmware answers vs. hangs on.
     public func addVolume(
         name: String,
         maxCapacityBytes: UInt64,
@@ -323,19 +329,18 @@ public actor DroboClient {
         // 1. Ask the firmware for the next free unique LUN id (sysop 0x20), then allocate the LUN slot.
         let uniqueID = try await nextUniqueLUNID()
         let lunID = nextLunID
-        // 2. ESALUNInfo2 record (0x13 bytes): [0x11, 0x00, lunID, <be64 maxCap>, ...]
+        // 2. ESALUNInfo v1 record (0x13 bytes): [0x11, 0x00, lunID, <be64 maxCap>, <be64 usedCap>]
         var rec = [UInt8](repeating: 0, count: 0x13)
         rec[0] = 0x11
         rec[1] = 0x00
         rec[2] = lunID
         Wire.putBE64(&rec, 3, maxCapacityBytes)
-        rec[0x0b] = 2    // partition scheme (GPT)
-        rec[0x0c] = 1    // partition count
-        rec[0x0d] = 0x80 // format type (iSCSI raw)
-        Wire.putBE16(&rec, 0x0e, uniqueID)
+        // v1: [0x0b..0x12] is the used-capacity field — zero for a fresh LUN. The v2-only
+        // partition fields (scheme/count/format) and uniqueID do not exist in the v1
+        // record; the uniqueID travels in the LUN mapping page below.
 
-        let infoPage = Array(ESAModePageCodec.generateLUNInfoPage(records: [rec], subPage: 0x07))
-        let infoCdb = ESACDB.modeSelect10(subPage: ESASubPage.lunInfo2.rawValue, payloadLength: UInt16(infoPage.count))
+        let infoPage = Array(ESAModePageCodec.generateLUNInfoPage(records: [rec], subPage: ESASubPage.lunInfo.rawValue))
+        let infoCdb = ESACDB.modeSelect10(subPage: ESASubPage.lunInfo.rawValue, payloadLength: UInt16(infoPage.count))
         try await transport.dataOut(cdb: infoCdb, payload: Data(infoPage), operationName: "Add Volume (LUN Info)")
 
         // 3. Register the LUN → IQN mapping (sub-page 0x15).
@@ -360,15 +365,19 @@ public actor DroboClient {
         try await transport.dataOut(cdb: cdb, payload: page, operationName: "Rename Volume")
     }
 
-    /// Deletes a volume (MODE SELECT sub-page 0x07 with the LUN marked free).
+    /// Deletes a volume (MODE SELECT sub-page 0x04 with the LUN marked free).
+    ///
+    /// NOTE: unverified against live firmware — the free flag byte follows the
+    /// DDService64d ESALUNInfo2 delete shape, now written to the v1 page this
+    /// generation serves. Stays behind the read-only gate.
     public func deleteVolume(_ lunID: UInt8) async throws {
         var rec = [UInt8](repeating: 0, count: 0x13)
         rec[0] = 0x11
         rec[1] = 0x00
         rec[2] = lunID
-        rec[0x0c] = 0x80 // free/deleted flag in the ESALUNInfo2 record
-        let infoPage = Array(ESAModePageCodec.generateLUNInfoPage(records: [rec], subPage: 0x07))
-        let cdb = ESACDB.modeSelect10(subPage: ESASubPage.lunInfo2.rawValue, payloadLength: UInt16(infoPage.count))
+        rec[0x0c] = 0x80 // free/deleted flag
+        let infoPage = Array(ESAModePageCodec.generateLUNInfoPage(records: [rec], subPage: ESASubPage.lunInfo.rawValue))
+        let cdb = ESACDB.modeSelect10(subPage: ESASubPage.lunInfo.rawValue, payloadLength: UInt16(infoPage.count))
         try await transport.dataOut(cdb: cdb, payload: Data(infoPage), operationName: "Delete Volume (LUN Info)")
     }
 
@@ -684,7 +693,7 @@ public actor SimulatedB810iTransport: DroboTransport {
         } else if opcode == 0x55, cdb.count >= 4 {
             let sub = ESASubPage(rawValue: cdb[3])
             switch sub {
-            case .lunInfo2:
+            case .lunInfo, .lunInfo2:
                 handleLUNInfoWrite(payload)
             case .setLUNName:
                 handleSetLUNName(payload)
