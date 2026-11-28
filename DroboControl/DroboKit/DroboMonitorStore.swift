@@ -75,6 +75,16 @@ public enum DroboDiscovery {
         return Data(buf)
     }
 
+    /// One responder found by a UDP 5002 broadcast scan.
+    public struct DiscoveryHit: Identifiable, Equatable, Sendable {
+        public let sourceAddress: String
+        public let serialOrName: String
+        public let isDRINETTMFramed: Bool
+        public let opcode: UInt8
+        public let rawHex: String
+        public var id: String { sourceAddress }
+    }
+
     /// Probes a specific IP on TCP 5001 (read-only GORTMGMT login + VPD/settings check)
     /// without mutating anything on the device.
     public static func probeHost(_ host: String, port: UInt16 = GortProtocol.managementPort) async throws -> DroboSnapshot {
@@ -85,6 +95,146 @@ public enum DroboDiscovery {
         }
         let client = DroboClient(transport: transport)
         return try await client.pollSnapshot()
+    }
+
+    // MARK: UDP 5002 broadcast discovery
+
+    /// Best-effort serial extraction: live B810i serials match D+[RA|RB]+6 digits+letter+5 digits
+    /// (observed: DRA184801C00172; simulator: DRB162801A00429).
+    public static func extractSerial(from data: Data) -> String {
+        let s = String(decoding: data, as: UTF8.self)
+        guard let re = try? NSRegularExpression(pattern: "D[RA][AB]\\d{6}[A-Z]\\d{5}"),
+              let m = re.firstMatch(in: s, range: NSRange(s.startIndex..., in: s)),
+              let range = Range(m.range, in: s) else {
+            return ""
+        }
+        return String(s[range])
+    }
+
+    /// Parses a raw discovery response. If it carries the documented 16-byte
+    /// `DRINETTM` header (tm_socket_protocol_ref.md §4), the BE32 length at
+    /// [12..15] selects the payload; otherwise the whole datagram is payload.
+    /// The serial/name is then scanned out of the payload as data.
+    public static func parseDiscoveryResponse(_ raw: Data, sourceAddress: String) -> DiscoveryHit {
+        var isTM = false
+        var opcode: UInt8 = 0
+        var payload = raw
+        if raw.count >= 16 {
+            let bytes = Array(raw)
+            if Array(bytes[0..<8]) == Array("DRINETTM".utf8) {
+                isTM = true
+                opcode = bytes[8]
+                let len = Int(min(UInt32.max, raw.withUnsafeBytes { Wire.be32($0.bindMemory(to: UInt8.self), 12) }))
+                let end = min(raw.count, 16 + len)
+                if end > 16 { payload = raw.subdata(in: 16..<end) }
+            }
+        }
+        return DiscoveryHit(
+            sourceAddress: sourceAddress,
+            serialOrName: extractSerial(from: payload),
+            isDRINETTMFramed: isTM,
+            opcode: isTM ? opcode : 0,
+            rawHex: raw.map { String(format: "%02x", $0) }.joined()
+        )
+    }
+
+    /// First non-loopback `en*` IPv4 interface, as host-order (ip, netmask) UInt32s.
+    public static func localInterface() -> (ip: UInt32, mask: UInt32)? {
+        var ifaddr: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&ifaddr) == 0, let first = ifaddr else { return nil }
+        defer { freeifaddrs(ifaddr) }
+        var ptr: UnsafeMutablePointer<ifaddrs>? = first
+        while let p = ptr {
+            let flags = p.pointee.ifa_flags
+            let sa = p.pointee.ifa_addr
+            if sa != nil,
+               sa!.pointee.sa_family == UInt8(AF_INET),
+               (flags & UInt32(IFF_UP)) == UInt32(IFF_UP),
+               (flags & UInt32(IFF_LOOPBACK)) == 0 {
+                let name = String(cString: p.pointee.ifa_name)
+                if name.hasPrefix("en") {
+                    let ip = UInt32(bigEndian: sa!.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { $0.pointee.sin_addr.s_addr })
+                    var mask: UInt32 = 0
+                    if let netmask = p.pointee.ifa_netmask {
+                        mask = UInt32(bigEndian: netmask.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { $0.pointee.sin_addr.s_addr })
+                    }
+                    return (ip, mask)
+                }
+            }
+            ptr = p.pointee.ifa_next
+        }
+        return nil
+    }
+
+    /// Broadcasts the 306-byte DRINETTM probe on UDP 5002 to the subnet broadcast
+    /// address and 255.255.255.255, and collects distinct responders until `timeout`.
+    ///
+    /// NOTE: the probe layout is verified against the DDService64d builder; the
+    /// *response* layout is NOT yet verified against live firmware — the raw hex of
+    /// every responder is retained (`DiscoveryHit.rawHex`) so the first real scan
+    /// can pin it.
+    public static func scan(timeout: TimeInterval = 2.0) -> [DiscoveryHit] {
+        var hits: [DiscoveryHit] = []
+        var seen = Set<String>()
+        let probe = makeBroadcastProbe(localIPv4: localInterface()?.ip ?? 0)
+
+        let fd = socket(AF_INET, SOCK_DGRAM, 0)
+        guard fd >= 0 else { return hits }
+        defer { close(fd) }
+
+        var on: Int32 = 1
+        _ = setsockopt(fd, SOL_SOCKET, SO_BROADCAST, &on, socklen_t(MemoryLayout<Int32>.size))
+        var tv = timeval(tv_sec: 0, tv_usec: 200_000)
+        _ = setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
+
+        func sendTo(_ ip: UInt32, _ port: UInt16) {
+            var addr = sockaddr_in()
+            addr.sin_family = sa_family_t(AF_INET)
+            addr.sin_port = port.bigEndian
+            addr.sin_addr = in_addr(s_addr: ip.bigEndian) // host-order -> network-order
+            _ = probe.withUnsafeBytes { ptr -> Int in
+                sendto(fd, ptr.baseAddress, probe.count, 0,
+                       withUnsafePointer(to: &addr) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { $0 } },
+                       socklen_t(MemoryLayout<sockaddr_in>.size))
+            }
+        }
+
+        if let (ip, mask) = localInterface() {
+            sendTo(ip | ~mask, 5002) // subnet broadcast
+        }
+        sendTo(0xFFFFFFFF, 5002) // limited broadcast
+        if let ip = localInterface()?.ip, let savedHost = UserDefaults.standard.string(forKey: "drobo.savedHostAddress"),
+           let savedIP = ipStringToUInt32(savedHost) {
+            sendTo(savedIP, 5002) // opportunistic unicast to the last configured host
+        }
+
+        let deadline = Date().addingTimeInterval(timeout)
+        var buf = [UInt8](repeating: 0, count: 4096)
+        while Date() < deadline {
+            var recvAddr = sockaddr_in()
+            var addrLen = socklen_t(MemoryLayout<sockaddr_in>.size)
+            let n = recvfrom(fd, &buf, buf.count, 0,
+                             withUnsafeMutablePointer(to: &recvAddr) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { $0 } },
+                             &addrLen)
+            guard n > 0 else { break } // per-recv timeout or error
+            let v = UInt32(bigEndian: recvAddr.sin_addr.s_addr)
+            let src = "\(v >> 24 & 0xff).\(v >> 16 & 0xff).\(v >> 8 & 0xff).\(v & 0xff)"
+            if seen.insert(src).inserted {
+                hits.append(parseDiscoveryResponse(Data(buf[0..<n]), sourceAddress: src))
+            }
+        }
+        return hits
+    }
+
+    /// Dotted-quad string -> host-order IPv4 (nil if not an IPv4 literal).
+    public static func ipStringToUInt32(_ s: String) -> UInt32? {
+        var parts: [UInt32] = []
+        for comp in s.split(separator: ".") {
+            guard let v = UInt32(comp), v <= 0xFF else { return nil }
+            parts.append(v)
+        }
+        guard parts.count == 4 else { return nil }
+        return (parts[0] << 24) | (parts[1] << 16) | (parts[2] << 8) | parts[3]
     }
 }
 
@@ -104,6 +254,11 @@ public final class DroboMonitorStore {
     public private(set) var isPolling: Bool = false
     public private(set) var lastError: String?
     public private(set) var activityLog: [ActivityEntry] = []
+
+    // UDP 5002 network scan state
+    public private(set) var discovered: [DroboDiscovery.DiscoveryHit] = []
+    public private(set) var isScanning: Bool = false
+    public private(set) var lastScanAt: Date?
     public var savedHostAddress: String {
         didSet {
             UserDefaults.standard.set(savedHostAddress, forKey: "drobo.savedHostAddress")
@@ -158,6 +313,28 @@ public final class DroboMonitorStore {
         configureTransport(for: mode)
         log("Connecting to live B810i at \(trimmed):\(port) (Read-Only Safe Mode ON)", severity: .healthy)
         await refreshNow()
+    }
+
+    /// Broadcasts the DRINETTM UDP 5002 discovery probe and records any responders.
+    /// Safe and read-only: the probe is a single UDP datagram; no TCP session is opened.
+    public func scanNetwork(timeout: TimeInterval = 2.0) async {
+        guard !isScanning else { return }
+        isScanning = true
+        let hits = await Task.detached(priority: .userInitiated) {
+            DroboDiscovery.scan(timeout: timeout)
+        }.value
+        isScanning = false
+        discovered = hits
+        lastScanAt = Date()
+        if hits.isEmpty {
+            log("Network scan complete — no B810i responded on UDP 5002", severity: .warning)
+        } else {
+            log("Network scan found \(hits.count) responder(s): \(hits.map { $0.sourceAddress }.joined(separator: ", "))", severity: .healthy)
+        }
+    }
+
+    public func connectToDiscovered(_ hit: DroboDiscovery.DiscoveryHit) async {
+        await connectToLiveHost(hit.sourceAddress)
     }
 
     public func setReadOnlySafeMode(_ locked: Bool) async {

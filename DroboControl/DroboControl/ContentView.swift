@@ -46,6 +46,26 @@ struct ContentView: View {
                         Label("Connect to B810i…", systemImage: "antenna.radiowaves.left.and.right")
                     }
                     .buttonStyle(.link)
+                    Button {
+                        Task { await store.scanNetwork() }
+                    } label: {
+                        Label(store.isScanning ? "Scanning network…" : "Scan Network…", systemImage: "magnifyingglass.circle")
+                    }
+                    .buttonStyle(.link)
+                    .disabled(store.isScanning)
+                    if !store.discovered.isEmpty {
+                        ForEach(store.discovered) { hit in
+                            Button {
+                                Task { await store.connectToDiscovered(hit) }
+                            } label: {
+                                Label(hit.serialOrName.isEmpty ? hit.sourceAddress : "\(hit.serialOrName) · \(hit.sourceAddress)",
+                                      systemImage: "externaldrive.fill")
+                            }
+                            .buttonStyle(.plain)
+                            .font(.caption.monospaced())
+                            .help("UDP 5002 responder \(hit.sourceAddress) (DRINETTM framed: \(hit.isDRINETTMFramed ? "yes" : "no"))")
+                        }
+                    }
                 }
             }
             .navigationSplitViewColumnWidth(min: 210, ideal: 230)
@@ -139,7 +159,34 @@ struct ContentView: View {
                 TextField("B810i Management IP (e.g. 192.168.10.42)", text: $hostInput)
                     .textFieldStyle(.roundedBorder)
 
+                if !store.discovered.isEmpty {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("UDP 5002 responders (last scan \(store.lastScanAt.map { $0.formatted(date: .omitted, time: .shortened) } ?? "—")):")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        ForEach(store.discovered) { hit in
+                            Button {
+                                hostInput = hit.sourceAddress
+                            } label: {
+                                HStack {
+                                    Text(hit.sourceAddress)
+                                        .font(.body.monospaced())
+                                    Spacer()
+                                    Text(hit.serialOrName)
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+
                 HStack {
+                    Button(store.isScanning ? "Scanning…" : "Scan Network") {
+                        Task { await store.scanNetwork() }
+                    }
+                    .disabled(store.isScanning)
                     Button("Use Simulator Instead") {
                         showingConnectSheet = false
                         Task { await store.switchToSimulation(.healthy) }
