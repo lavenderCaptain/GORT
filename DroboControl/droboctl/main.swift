@@ -19,11 +19,13 @@ var subcommand = "status"
 var targetHost: String?
 var timeout: Double = 2.0
 var showHex = false
+var asJSON = false
 
 func printUsage() {
     print("""
     Usage:
-      droboctl [status] [--host <B810i-IP>]     Read-only status (simulated if no --host)
+      droboctl [status] [--host <B810i-IP>] [--json]
+                                                 Read-only status (simulated if no --host)
       droboctl discover [--timeout <sec>] [--hex]
                                                  UDP 5002 DRINETTM broadcast scan
     """)
@@ -47,6 +49,8 @@ while idx < args.count {
         idx += 1
     case "--hex":
         showHex = true
+    case "--json":
+        asJSON = true
     case "--help", "-?":
         printUsage()
         exit(0)
@@ -54,6 +58,49 @@ while idx < args.count {
         break
     }
     idx += 1
+}
+
+/// Machine-readable status (for scripting). Compact JSON, one object.
+func jsonPayload(_ snap: DroboSnapshot) -> Data {
+    let obj: [String: Any] = [
+        "name": snap.settings.name,
+        "model": snap.modelName,
+        "host": snap.host,
+        "serial": snap.serialNumber,
+        "firmware": snap.firmware.displayVersion,
+        "status": [
+            "led": snap.status.overallLED.rawValue,
+            "message": snap.status.summaryMessage
+        ],
+        "capacity": [
+            "usedBytes": snap.capacity.usedProtected,
+            "totalBytes": snap.capacity.totalProtected,
+            "freeBytes": snap.capacity.freeProtected
+        ],
+        "bays": snap.bays.map { bay -> [String: Any] in
+            [
+                "bay": bay.id + 1,
+                "led": bay.led.rawValue,
+                "populated": bay.isPopulated,
+                "capacityBytes": bay.physicalCapacity,
+                "kind": bay.diskKind.label,
+                "model": bay.manufacturer,
+                "serial": bay.serialNumber,
+                "tempC": bay.temperatureCelsius
+            ]
+        },
+        "volumes": snap.volumes.map { vol -> [String: Any] in
+            [
+                "lun": vol.lunID,
+                "uniqueID": vol.uniqueID,
+                "maxCapacityBytes": vol.maxCapacityBytes,
+                "usedBytes": vol.usedCapacityBytes,
+                "singleInitiator": vol.singleInitiator
+            ]
+        }
+    ]
+    let data = try! JSONSerialization.data(withJSONObject: obj, options: [.sortedKeys])
+    return data
 }
 
 let semaphore = DispatchSemaphore(value: 0)
@@ -100,6 +147,12 @@ Task {
             let sim = SimulatedB810iTransport(scenario: .healthy, readOnlyLocked: true)
             let client = DroboClient(transport: sim)
             snap = try await client.pollSnapshot()
+        }
+
+        if asJSON {
+            let data = jsonPayload(snap)
+            print(String(decoding: data, as: UTF8.self))
+            return
         }
 
         print("=== \(snap.settings.name) (\(snap.modelName)) ===")
