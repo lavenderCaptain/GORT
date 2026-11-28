@@ -1,0 +1,438 @@
+//
+//  DroboMonitorStore.swift
+//  DroboKit
+//
+//  Shared observable state, UDP 5002 discovery packet builder/parser,
+//  macOS UserNotifications health alerting, and formatting helpers used by
+//  DroboControl, DroboMenuHelper, and droboctl.
+//
+
+import Foundation
+import Observation
+import Network
+import UserNotifications
+
+// MARK: - Human-Readable Capacity Formatting (Decimal TB/GB, matching Drobo Firmware)
+
+public enum DroboFormat {
+    public static func bytes(_ value: UInt64) -> String {
+        let formatter = ByteCountFormatter()
+        formatter.countStyle = .decimal
+        formatter.allowedUnits = [.useGB, .useTB, .usePB]
+        formatter.includesUnit = true
+        formatter.isAdaptive = true
+        return formatter.string(fromByteCount: Int64(clamping: value))
+    }
+
+    public static func exactTerabytes(_ value: UInt64) -> String {
+        let tb = Double(value) / 1_000_000_000_000.0
+        if tb >= 1.0 {
+            return String(format: "%.1f TB", tb)
+        }
+        let gb = Double(value) / 1_000_000_000.0
+        return String(format: "%.0f GB", gb)
+    }
+
+    public static func percentage(_ fraction: Double) -> String {
+        String(format: "%.1f%%", fraction * 100.0)
+    }
+}
+
+// MARK: - UDP 5002 Discovery Packet Builder (NetBroadcastThread @ 0x1000b1482)
+
+public struct DiscoveredDrobo: Identifiable, Equatable, Sendable {
+    public var id: String { "\(ipAddress):\(port)" }
+    public let ipAddress: String
+    public let port: UInt16
+    public let serialOrName: String
+
+    public init(ipAddress: String, port: UInt16 = GortProtocol.managementPort, serialOrName: String = "Drobo B810i") {
+        self.ipAddress = ipAddress
+        self.port = port
+        self.serialOrName = serialOrName
+    }
+}
+
+public enum DroboDiscovery {
+    /// Builds the 306-byte (0x132) DRINETTM UDP broadcast probe verified from
+    /// NetBroadcastThread::HandleTimeoutEvent @ 0x1000b1482.
+    public static func makeBroadcastProbe(
+        localIPv4: UInt32 = 0,
+        initiatorName: String = "iqn.2026-11.com.droboctl:discovery"
+    ) -> Data {
+        var buf = [UInt8](repeating: 0, count: 0x132)
+        let magic = Array("DRINETTM".utf8)
+        buf.replaceSubrange(0..<8, with: magic)
+        Wire.putBE32(&buf, 0x08, localIPv4)
+        Wire.putBE16(&buf, 0x0c, 0x0001)
+        Wire.putBE32(&buf, 0x0e, 0x0000_0036)
+
+        let svcID = Array("DroboControl-macOS".utf8.prefix(0x1f))
+        buf.replaceSubrange(0x12..<(0x12 + svcID.count), with: svcID)
+
+        let initBytes = Array(initiatorName.utf8.prefix(0xfe))
+        buf.replaceSubrange(0x32..<(0x32 + initBytes.count), with: initBytes)
+        return Data(buf)
+    }
+
+    /// Probes a specific IP on TCP 5001 (read-only GORTMGMT login + VPD/settings check)
+    /// without mutating anything on the device.
+    public static func probeHost(_ host: String, port: UInt16 = GortProtocol.managementPort) async throws -> DroboSnapshot {
+        let transport = GortTCPTransport(host: host, port: port, readOnlyLocked: true)
+        try await transport.connect()
+        defer {
+            Task { await transport.disconnect() }
+        }
+        let client = DroboClient(transport: transport)
+        return try await client.pollSnapshot()
+    }
+}
+
+// MARK: - Observable Monitor Store (Shared by Main App & Menu-Bar Helper)
+
+@MainActor
+@Observable
+public final class DroboMonitorStore {
+    public enum ConnectionMode: Equatable, Sendable {
+        case simulated(SimulatedB810iTransport.Scenario)
+        case liveHost(host: String, port: UInt16)
+    }
+
+    public private(set) var mode: ConnectionMode
+    public private(set) var snapshot: DroboSnapshot?
+    public private(set) var isReadOnlyLocked: Bool = true
+    public private(set) var isPolling: Bool = false
+    public private(set) var lastError: String?
+    public private(set) var activityLog: [ActivityEntry] = []
+    public var savedHostAddress: String {
+        didSet {
+            UserDefaults.standard.set(savedHostAddress, forKey: "drobo.savedHostAddress")
+        }
+    }
+
+    public struct ActivityEntry: Identifiable, Equatable, Sendable {
+        public let id = UUID()
+        public let timestamp: Date
+        public let severity: DroboHealthSeverity
+        public let message: String
+    }
+
+    private var simTransport: SimulatedB810iTransport?
+    private var liveTransport: GortTCPTransport?
+    private var client: DroboClient?
+    private var pollLoopTask: Task<Void, Never>?
+    private var previousSeverity: DroboHealthSeverity = .healthy
+
+    public init(initialMode: ConnectionMode = .simulated(.healthy), preloadedSnapshot: DroboSnapshot? = nil) {
+        self.mode = initialMode
+        self.snapshot = preloadedSnapshot
+        self.savedHostAddress = UserDefaults.standard.string(forKey: "drobo.savedHostAddress") ?? "192.168.10.42"
+        configureTransport(for: initialMode)
+    }
+
+    public var isSimulated: Bool {
+        if case .simulated = mode { return true }
+        return false
+    }
+
+    public var currentScenario: SimulatedB810iTransport.Scenario {
+        if case let .simulated(sc) = mode { return sc }
+        return .healthy
+    }
+
+    public func switchToSimulation(_ scenario: SimulatedB810iTransport.Scenario) async {
+        await disconnectCurrent()
+        mode = .simulated(scenario)
+        configureTransport(for: mode)
+        log("Switched to Simulated B810i (\(scenario.rawValue))", severity: .healthy)
+        await refreshNow()
+    }
+
+    public func connectToLiveHost(_ host: String, port: UInt16 = GortProtocol.managementPort) async {
+        let trimmed = host.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        savedHostAddress = trimmed
+        await disconnectCurrent()
+        isReadOnlyLocked = true // Always re-engage Read-Only Safe Mode on live connection
+        mode = .liveHost(host: trimmed, port: port)
+        configureTransport(for: mode)
+        log("Connecting to live B810i at \(trimmed):\(port) (Read-Only Safe Mode ON)", severity: .healthy)
+        await refreshNow()
+    }
+
+    public func setReadOnlySafeMode(_ locked: Bool) async {
+        isReadOnlyLocked = locked
+        if let simTransport {
+            await simTransport.setReadOnlyLocked(locked)
+        }
+        if let liveTransport {
+            await liveTransport.setReadOnlyLocked(locked)
+        }
+        log(locked ? "Read-Only Safe Mode LOCKED (writes blocked)" : "Write actions UNLOCKED for this session",
+            severity: locked ? .healthy : .warning)
+    }
+
+    public func startAutoPolling(intervalSeconds: TimeInterval = 10) {
+        pollLoopTask?.cancel()
+        pollLoopTask = Task { [weak self] in
+            guard let self else { return }
+            await self.refreshNow()
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(intervalSeconds))
+                guard !Task.isCancelled else { break }
+                await self.refreshNow()
+            }
+        }
+    }
+
+    public func stopAutoPolling() {
+        pollLoopTask?.cancel()
+        pollLoopTask = nil
+    }
+
+    public func refreshNow() async {
+        guard !isPolling else { return }
+        isPolling = true
+        defer { isPolling = false }
+
+        do {
+            if let liveTransport, snapshot == nil {
+                try await liveTransport.connect()
+            }
+            guard let client else { return }
+            let next = try await client.pollSnapshot()
+            let oldSeverity = previousSeverity
+            snapshot = next
+            lastError = nil
+            previousSeverity = next.status.severity
+
+            if next.status.severity > oldSeverity && next.status.severity >= .rebuilding {
+                log(next.status.summaryMessage, severity: next.status.severity)
+                await postSystemAlertIfNeeded(snapshot: next)
+            } else if activityLog.isEmpty {
+                log("Connected to \(next.settings.name) — \(next.status.summaryMessage)", severity: next.status.severity)
+            }
+        } catch {
+            lastError = error.localizedDescription
+            log(error.localizedDescription, severity: .warning)
+        }
+    }
+
+    // MARK: Controlled User Actions
+
+    public func identifyDrobo() async {
+        guard let client else { return }
+        do {
+            try await client.identifyBlinkLEDs()
+            log("Sent Identify command (front-panel LEDs blinking)", severity: .healthy)
+        } catch {
+            lastError = error.localizedDescription
+            log(error.localizedDescription, severity: .warning)
+        }
+    }
+
+    public func updateLEDBrightness(_ level: UInt16) async {
+        guard let client else { return }
+        do {
+            try await client.setDimLevel(level)
+            log("Updated front-panel LED brightness to \(level)/10", severity: .healthy)
+            await refreshNow()
+        } catch {
+            lastError = error.localizedDescription
+            log(error.localizedDescription, severity: .warning)
+        }
+    }
+
+    public func renameDevice(_ newName: String) async {
+        guard let client, let current = snapshot else { return }
+        let clean = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { return }
+        do {
+            try await client.renameDrobo(clean, currentSettings: current.settings)
+            log("Renamed Drobo to '\(clean)'", severity: .healthy)
+            await refreshNow()
+        } catch {
+            lastError = error.localizedDescription
+            log(error.localizedDescription, severity: .warning)
+        }
+    }
+
+    public func putIntoStandby() async {
+        guard let client else { return }
+        do {
+            try await client.standby()
+            log("Sent Standby command — ensure iSCSI volumes are unmounted first", severity: .warning)
+        } catch {
+            lastError = error.localizedDescription
+            log(error.localizedDescription, severity: .warning)
+        }
+    }
+
+    // MARK: Volume (LUN) Management
+
+    /// Adds a new thin-provisioned iSCSI volume of the given maximum capacity.
+    public func addVolume(name: String, maxCapacityBytes: UInt64) async {
+        guard let client else { return }
+        do {
+            let lunID = UInt8(clamping: snapshot?.volumes.count ?? 0)
+            try await client.addVolume(name: name, maxCapacityBytes: maxCapacityBytes, nextLunID: lunID)
+            log("Added volume '\(name)' (\(DroboFormat.bytes(maxCapacityBytes)))", severity: .healthy)
+            await refreshNow()
+        } catch {
+            lastError = error.localizedDescription
+            log(error.localizedDescription, severity: .warning)
+        }
+    }
+
+    /// Renames an existing volume.
+    public func renameVolume(lunID: UInt8, to newName: String) async {
+        guard let client else { return }
+        do {
+            try await client.renameVolume(lunID, to: newName)
+            log("Renamed volume to '\(newName)'", severity: .healthy)
+            await refreshNow()
+        } catch {
+            lastError = error.localizedDescription
+            log(error.localizedDescription, severity: .warning)
+        }
+    }
+
+    /// Deletes (de-provisions) a volume, freeing its slot in the protected pool.
+    public func deleteVolume(lunID: UInt8) async {
+        guard let client else { return }
+        do {
+            try await client.deleteVolume(lunID)
+            log("Deleted volume (LUN \(lunID))", severity: .warning)
+            await refreshNow()
+        } catch {
+            lastError = error.localizedDescription
+            log(error.localizedDescription, severity: .warning)
+        }
+    }
+
+    // MARK: Private Helpers
+
+    private func configureTransport(for mode: ConnectionMode) {
+        switch mode {
+        case let .simulated(scenario):
+            let sim = SimulatedB810iTransport(scenario: scenario, readOnlyLocked: isReadOnlyLocked)
+            self.simTransport = sim
+            self.liveTransport = nil
+            self.client = DroboClient(transport: sim)
+        case let .liveHost(host, port):
+            let live = GortTCPTransport(host: host, port: port, readOnlyLocked: isReadOnlyLocked)
+            self.liveTransport = live
+            self.simTransport = nil
+            self.client = DroboClient(transport: live)
+        }
+    }
+
+    private func disconnectCurrent() async {
+        if let liveTransport {
+            await liveTransport.disconnect()
+        }
+        if let simTransport {
+            await simTransport.disconnect()
+        }
+        snapshot = nil
+    }
+
+    private func log(_ message: String, severity: DroboHealthSeverity) {
+        activityLog.insert(ActivityEntry(timestamp: Date(), severity: severity, message: message), at: 0)
+        if activityLog.count > 50 {
+            activityLog.removeLast(activityLog.count - 50)
+        }
+    }
+
+    private func postSystemAlertIfNeeded(snapshot: DroboSnapshot) async {
+        let center = UNUserNotificationCenter.current()
+        let granted = (try? await center.requestAuthorization(options: [.alert, .sound, .badge])) ?? false
+        guard granted else { return }
+
+        let content = UNMutableNotificationContent()
+        content.title = "\(snapshot.settings.name): \(snapshot.status.overallLED.rawValue)"
+        content.body = snapshot.status.summaryMessage
+        content.sound = .default
+
+        let req = UNNotificationRequest(
+            identifier: "drobo.health.\(snapshot.serialNumber).\(snapshot.status.statusFlags.rawValue)",
+            content: content,
+            trigger: nil
+        )
+        try? await center.add(req)
+    }
+}
+
+// MARK: - Preview Factory
+
+public extension DroboSnapshot {
+    static func preview(_ scenario: SimulatedB810iTransport.Scenario = .healthy) -> DroboSnapshot {
+        let tb: UInt64 = 1_000_000_000_000
+        let statusFlags: ESAStatusFlags
+        let relayout: UInt32
+        switch scenario {
+        case .healthy:
+            statusFlags = []; relayout = 0
+        case .rebuilding:
+            statusFlags = [.relayoutInProgress]; relayout = 1480
+        case .lowSpaceWarning:
+            statusFlags = [.yellowCapacityExceeded]; relayout = 0
+        case .driveFailedCritical:
+            statusFlags = [.badDisk]; relayout = 0
+        }
+        let used: UInt64 = scenario == .lowSpaceWarning ? 35 * tb : 18_400_000_000_000
+        let total: UInt64 = 40 * tb
+
+        return DroboSnapshot(
+            host: "192.168.10.42:5001",
+            serialNumber: "DRB162801A00429",
+            settings: ESASystemSettingsPage(deviceTimestamp: 1_764_200_000, gmtOffsetMinutes: 0, name: "Studio-B810i"),
+            protocolVersion: ESAProtocolVersionPage(major: 0, minor: 11),
+            configuration: ESAConfigurationPage(maxSlotCount: 8, maxLUNCount: 16, maxLUNSize: 64 * tb),
+            firmware: ESAFirmwarePage(
+                major: 3, minor: 5, buildNumber: 11408,
+                releaseDate: "Oct 14 2020", architecture: "arm-marvell",
+                versionString: "3.5.19 [8.11408]", featureFlags: 0x8008_0005
+            ),
+            status: ESAStatusPage(statusFlags: statusFlags, relayoutCount: relayout),
+            capacity: ESACapacityPage(
+                freeProtected: total - used,
+                usedProtected: used,
+                totalProtected: total,
+                totalUnprotected: 16 * tb
+            ),
+            options: ESAOptionsPage(),
+            options2: ESAOptions2Page(
+                featureStatesMask: 1 << 56,
+                spinDownDelayMinutes: 0,
+                port1IPAddress: "192.168.10.42",
+                port1SubnetMask: "255.255.255.0",
+                port1Gateway: "192.168.10.1",
+                port1MTU: 9000,
+                port2IPAddress: "192.168.11.42",
+                port2SubnetMask: "255.255.255.0",
+                port2Gateway: "0.0.0.0",
+                port2MTU: 9000
+            ),
+            bays: [
+                ESADriveBay(slotID: 0, rawStatus: 0x03, diskKind: .hdd, temperatureCelsius: 34, manufacturer: "WD Red Plus WD120EFBX", model: "WD120EFBX", firmwareRevision: "85.00A85", serialNumber: "WD-810A001", physicalCapacity: 12 * tb, managedCapacity: 12 * tb),
+                ESADriveBay(slotID: 1, rawStatus: 0x03, diskKind: .hdd, temperatureCelsius: 35, manufacturer: "WD Red Plus WD120EFBX", model: "WD120EFBX", firmwareRevision: "85.00A85", serialNumber: "WD-810A002", physicalCapacity: 12 * tb, managedCapacity: 12 * tb),
+                ESADriveBay(slotID: 2, rawStatus: 0x03, diskKind: .hdd, temperatureCelsius: 36, manufacturer: "WD Red Plus WD120EFBX", model: "WD120EFBX", firmwareRevision: "85.00A85", serialNumber: "WD-810A003", physicalCapacity: 12 * tb, managedCapacity: 12 * tb),
+                ESADriveBay(slotID: 3, rawStatus: 0x03, diskKind: .hdd, temperatureCelsius: 35, manufacturer: "Seagate IronWolf ST12000VN", model: "ST12000VN", firmwareRevision: "SC60", serialNumber: "ZA29X110", physicalCapacity: 12 * tb, managedCapacity: 12 * tb),
+                ESADriveBay(slotID: 4, rawStatus: scenario == .driveFailedCritical ? 0x06 : (scenario == .rebuilding ? 0x04 : 0x03), errorCount: scenario == .driveFailedCritical ? 14 : 0, diskKind: .hdd, temperatureCelsius: 38, manufacturer: "Seagate IronWolf ST8000VN", model: "ST8000VN", firmwareRevision: "SC60", serialNumber: "ZA11F892", physicalCapacity: 8 * tb, managedCapacity: 8 * tb),
+                ESADriveBay(slotID: 5, rawStatus: 0x07, diskKind: .unknown),
+                ESADriveBay(slotID: 6, rawStatus: 0x03, diskKind: .ssd, temperatureCelsius: 31, lifeRemainingPercent: 98, manufacturer: "Samsung SSD 870 EVO 1TB", model: "870 EVO 1TB", firmwareRevision: "SVT02B6Q", serialNumber: "S626NJ0R1", physicalCapacity: 1 * tb, managedCapacity: 1 * tb),
+                ESADriveBay(slotID: 7, rawStatus: 0x03, diskKind: .ssd, temperatureCelsius: 32, lifeRemainingPercent: 98, manufacturer: "Samsung SSD 870 EVO 1TB", model: "870 EVO 1TB", firmwareRevision: "SVT02B6Q", serialNumber: "S626NJ0R2", physicalCapacity: 1 * tb, managedCapacity: 1 * tb)
+            ],
+            volumes: [
+                ESALUNVolume(lunID: 0, uniqueID: 1001, maxCapacityBytes: 16 * tb, usedCapacityBytes: 9_200_000_000_000, name: "Media Vault", iSCSITargetName: "iqn.2005-06.com.drobo:b810i.drb162801a00429.id0"),
+                ESALUNVolume(lunID: 1, uniqueID: 1002, maxCapacityBytes: 32 * tb, usedCapacityBytes: 9_200_000_000_000, name: "Archive & Backups", iSCSITargetName: "iqn.2005-06.com.drobo:b810i.drb162801a00429.id1")
+            ],
+            networkInterfaces: [
+                ESANetworkInterfaceInfo(id: 0, ipAddress: "192.168.10.42", subnetMask: "255.255.255.0", gateway: "192.168.10.1", mtu: 9000, macOrName: "Port 1 (iSCSI / Mgmt)"),
+                ESANetworkInterfaceInfo(id: 1, ipAddress: "192.168.11.42", subnetMask: "255.255.255.0", gateway: "0.0.0.0", mtu: 9000, macOrName: "Port 2 (iSCSI Multipath)")
+            ],
+            ledDimLevel: 7
+        )
+    }
+}

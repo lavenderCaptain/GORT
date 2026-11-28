@@ -1,0 +1,1136 @@
+//
+//  ESAModePages.swift
+//  DroboKit
+//
+//  Byte-exact codecs for Drobo ESA 0x7a mode pages, VPD pages, and 0xea sysops,
+//  verified directly against Ghidra decompilation of DDService64d (v3.6.1).
+//
+
+import Foundation
+
+// MARK: - Sub-page Identifiers & Sysop Opcodes
+
+public enum ESASubPage: UInt8, CaseIterable, Sendable {
+    case configurationInfo = 0x01
+    case capacityInfo      = 0x02
+    case slotInfo          = 0x03
+    case lunInfo           = 0x04
+    case systemSettings    = 0x05
+    case protocolVersion   = 0x06
+    case lunInfo2          = 0x07
+    case firmwareInfo      = 0x08
+    case statusInfo        = 0x09
+    case setCHAP           = 0x0a
+    case setSingleInitiator = 0x0b
+    case setUsedCapacity   = 0x0c
+    case setLUNName        = 0x0d
+    case snapshotInfo      = 0x10
+    case diskPackInfo      = 0x11
+    case deviceInquiryOrAdmin = 0x12
+    case iscsiAdminAlt     = 0x14
+    case lunMappingInfo    = 0x15
+    case options           = 0x30
+    case options2          = 0x31
+    case networkInterfaces = 0x32
+    case systemInfo        = 0x33
+    case systemPerformance = 0x34
+    case slotInfo2         = 0x35
+    case powerSupply       = 0x36
+    case fanInfo           = 0x37
+    case controllerCard    = 0x38
+    case expanderInfo      = 0x39
+    case batteryInfo       = 0x3a
+    case eventLogOrSerial  = 0x80
+    case kernelInterface   = 0x82
+}
+
+public enum ESASysOp: UInt8, Sendable {
+    case formatESA             = 0x02 // DESTRUCTIVE — never exposed without explicit unlock + double confirmation
+    case restartESA            = 0x03
+    case identifyESA           = 0x06 // Blink front-panel LEDs
+    case setCapacityLEDs       = 0x08
+    case setFlashOrDemoConfig  = 0x09
+    case runESACommand         = 0x0a
+    case setUsedCapacity       = 0x0b
+    case standbyESA            = 0x0d
+    case resizeLUNs            = 0x0f
+    case partitionFormatESA    = 0x10
+    case powerOffESA           = 0x17
+    case setDimLevel           = 0x18
+    case getNextUniqueLUNID    = 0x20
+    case getDimLevel           = 0x21
+    case userEventLog          = 0x22
+    case revertFirmware        = 0x80
+    case getLUNsInfoEx2        = 0x83
+    case getLunInitiatorExtra  = 0x84
+}
+
+// MARK: - Decoded Domain Models
+
+public struct ESAProtocolVersionPage: Equatable, Sendable {
+    public let major: UInt8
+    public let minor: UInt8
+
+    public init(major: UInt8, minor: UInt8) {
+        self.major = major
+        self.minor = minor
+    }
+}
+
+public struct ESAConfigurationPage: Equatable, Sendable {
+    public let maxSlotCount: UInt8
+    public let maxLUNCount: UInt8
+    public let maxLUNSize: UInt64
+    public let demoMode: UInt32
+    public let scaleFactor: UInt32
+    public let readOnlyMode: UInt32
+
+    public init(
+        maxSlotCount: UInt8,
+        maxLUNCount: UInt8,
+        maxLUNSize: UInt64,
+        demoMode: UInt32 = 0,
+        scaleFactor: UInt32 = 1,
+        readOnlyMode: UInt32 = 0
+    ) {
+        self.maxSlotCount = maxSlotCount
+        self.maxLUNCount = maxLUNCount
+        self.maxLUNSize = maxLUNSize
+        self.demoMode = demoMode
+        self.scaleFactor = scaleFactor
+        self.readOnlyMode = readOnlyMode
+    }
+}
+
+public struct ESACapacityPage: Equatable, Sendable {
+    public let freeProtected: UInt64
+    public let usedProtected: UInt64
+    public let totalProtected: UInt64
+    public let totalUnprotected: UInt64
+    public let freePT: UInt64?
+    public let usedPT: UInt64?
+    public let totalPT: UInt64?
+
+    public init(
+        freeProtected: UInt64,
+        usedProtected: UInt64,
+        totalProtected: UInt64,
+        totalUnprotected: UInt64,
+        freePT: UInt64? = nil,
+        usedPT: UInt64? = nil,
+        totalPT: UInt64? = nil
+    ) {
+        self.freeProtected = freeProtected
+        self.usedProtected = usedProtected
+        self.totalProtected = totalProtected
+        self.totalUnprotected = totalUnprotected
+        self.freePT = freePT
+        self.usedPT = usedPT
+        self.totalPT = totalPT
+    }
+
+    public var usedFraction: Double {
+        guard totalProtected > 0 else { return 0 }
+        return min(1.0, max(0.0, Double(usedProtected) / Double(totalProtected)))
+    }
+}
+
+/// Exact LED color semantics from DroboDevice::SetStatusColor @ 0x100280ca8 & SlotStatusPriority @ 0x1002ea7d4.
+public enum DroboLEDState: String, Equatable, Sendable, CaseIterable {
+    case empty = "Empty"
+    case green = "Healthy"
+    case yellow = "Attention"
+    case yellowGreenFlash = "Rebuilding"
+    case red = "Critical"
+    case redFlash = "Drive Failed"
+    case gray = "Inactive"
+
+    /// Decodes the slot status nibble from ESASlotInfo / ESASlotInfo2.
+    public static func fromSlotStatusByte(_ raw: UInt8) -> DroboLEDState {
+        switch raw & 0x0F {
+        case 0x00: return .gray
+        case 0x01: return .red
+        case 0x02: return .yellow
+        case 0x03: return .green
+        case 0x04: return .yellowGreenFlash
+        case 0x05: return .redFlash
+        case 0x06: return .redFlash
+        case 0x07: return .empty
+        default:   return .empty
+        }
+    }
+}
+
+public enum DroboHealthSeverity: Int, Comparable, Sendable {
+    case healthy = 0
+    case rebuilding = 1
+    case warning = 2
+    case critical = 3
+
+    public static func < (lhs: DroboHealthSeverity, rhs: DroboHealthSeverity) -> Bool {
+        lhs.rawValue < rhs.rawValue
+    }
+}
+
+/// Bitflags decoded from DroboDevice::SetStatusColor @ 0x100280ca8 & ESAStatusInfo::parse @ 0x10009be82.
+public struct ESAStatusFlags: OptionSet, Equatable, Sendable {
+    public let rawValue: UInt32
+    public init(rawValue: UInt32) { self.rawValue = rawValue }
+
+    public static let redCapacityExceeded    = ESAStatusFlags(rawValue: 1 << 1)   // 0x00000002
+    public static let yellowCapacityExceeded = ESAStatusFlags(rawValue: 1 << 2)   // 0x00000004
+    public static let noDisks                = ESAStatusFlags(rawValue: 1 << 3)   // 0x00000008
+    public static let badDisk                = ESAStatusFlags(rawValue: 1 << 4)   // 0x00000010 (flashing red)
+    public static let tooManyMissingDisks    = ESAStatusFlags(rawValue: 1 << 5)   // 0x00000020
+    public static let noRedundancy           = ESAStatusFlags(rawValue: 1 << 6)   // 0x00000040
+    public static let systemFull             = ESAStatusFlags(rawValue: 1 << 8)   // 0x00000100
+    public static let relayoutInProgress     = ESAStatusFlags(rawValue: 1 << 9)   // 0x00000200 (flash yellow/green)
+    public static let formatInProgress       = ESAStatusFlags(rawValue: 1 << 11)  // 0x00000800
+    public static let mismatchedDisks        = ESAStatusFlags(rawValue: 1 << 12)  // 0x00001000
+    public static let unknownDiskPackVersion = ESAStatusFlags(rawValue: 1 << 18)  // 0x00040000
+    public static let yellowProtectedLow     = ESAStatusFlags(rawValue: 1 << 20)  // 0x00100000
+    public static let dualDiskUpgrade        = ESAStatusFlags(rawValue: 1 << 21)  // 0x00200000
+}
+
+public struct ESAStatusPage: Equatable, Sendable {
+    public let statusFlags: ESAStatusFlags
+    public let relayoutCount: UInt32
+    public let diskPackStatus: UInt32
+    public let extraStatus0: UInt32
+    public let extraStatus1: UInt32
+
+    public init(
+        statusFlags: ESAStatusFlags,
+        relayoutCount: UInt32 = 0,
+        diskPackStatus: UInt32 = 0,
+        extraStatus0: UInt32 = 0,
+        extraStatus1: UInt32 = 0
+    ) {
+        self.statusFlags = statusFlags
+        self.relayoutCount = relayoutCount
+        self.diskPackStatus = diskPackStatus
+        self.extraStatus0 = extraStatus0
+        self.extraStatus1 = extraStatus1
+    }
+
+    /// Mirrors DroboDevice::SetStatusColor @ 0x100280ca8.
+    public var overallLED: DroboLEDState {
+        let r = statusFlags.rawValue
+        if (r & 0x10) != 0 { return .redFlash }
+        if (r & 0x0102) != 0 { return .red }
+        if (r & 0x10c41828) != 0 { return .red }
+        if (r & 0x0200) != 0 { return .yellowGreenFlash }
+        if (r & 0x00300004) != 0 { return .yellow }
+        if (r & 0x0040) != 0 { return .yellow }
+        return .green
+    }
+
+    public var severity: DroboHealthSeverity {
+        switch overallLED {
+        case .red, .redFlash: return .critical
+        case .yellow: return .warning
+        case .yellowGreenFlash: return .rebuilding
+        case .green, .empty, .gray: return .healthy
+        }
+    }
+
+    public var summaryMessage: String {
+        if statusFlags.contains(.badDisk) {
+            return "Drive failure detected — replace the bay flashing red."
+        }
+        if statusFlags.contains(.tooManyMissingDisks) {
+            return "Multiple drives removed — re-insert removed drives."
+        }
+        if statusFlags.contains(.mismatchedDisks) {
+            return "Mismatched disk pack detected."
+        }
+        if statusFlags.contains(.systemFull) || statusFlags.contains(.redCapacityExceeded) {
+            return "Critically low on free capacity — add or upsize a drive."
+        }
+        if statusFlags.contains(.noDisks) {
+            return "No drives detected."
+        }
+        if statusFlags.contains(.relayoutInProgress) {
+            return "Data protection rebuild in progress — do not remove drives."
+        }
+        if statusFlags.contains(.yellowCapacityExceeded) || statusFlags.contains(.yellowProtectedLow) {
+            return "Running low on usable space."
+        }
+        if statusFlags.contains(.noRedundancy) {
+            return "Single-drive mode — add a second drive to enable redundancy."
+        }
+        return "Healthy — data is protected."
+    }
+}
+
+public struct ESADriveBay: Identifiable, Equatable, Sendable {
+    public enum DiskKind: UInt8, Sendable {
+        case unknown = 0
+        case hdd = 1
+        case ssd = 2
+
+        public var label: String {
+            switch self {
+            case .hdd: return "HDD"
+            case .ssd: return "SSD"
+            case .unknown: return "Drive"
+            }
+        }
+    }
+
+    public var id: Int { Int(slotID) }
+    public let slotID: UInt8
+    public let rawStatus: UInt8
+    public let led: DroboLEDState
+    public let errorCount: UInt16
+    public let diskState: UInt32
+    public let diskKind: DiskKind
+    public let temperatureCelsius: UInt8
+    public let lifeRemainingPercent: UInt8
+    public let rotationalSpeedCode: UInt8
+    public let manufacturer: String
+    public let model: String
+    public let firmwareRevision: String
+    public let serialNumber: String
+    public let physicalCapacity: UInt64
+    public let managedCapacity: UInt64
+
+    public var isPopulated: Bool {
+        physicalCapacity > 0 || (rawStatus & 0x0F) != 0x07
+    }
+
+    public init(
+        slotID: UInt8,
+        rawStatus: UInt8,
+        errorCount: UInt16 = 0,
+        diskState: UInt32 = 0,
+        diskKind: DiskKind = .hdd,
+        temperatureCelsius: UInt8 = 0,
+        lifeRemainingPercent: UInt8 = 100,
+        rotationalSpeedCode: UInt8 = 0,
+        manufacturer: String = "",
+        model: String = "",
+        firmwareRevision: String = "",
+        serialNumber: String = "",
+        physicalCapacity: UInt64 = 0,
+        managedCapacity: UInt64 = 0
+    ) {
+        self.slotID = slotID
+        self.rawStatus = rawStatus
+        self.led = DroboLEDState.fromSlotStatusByte(rawStatus)
+        self.errorCount = errorCount
+        self.diskState = diskState
+        self.diskKind = diskKind
+        self.temperatureCelsius = temperatureCelsius
+        self.lifeRemainingPercent = lifeRemainingPercent
+        self.rotationalSpeedCode = rotationalSpeedCode
+        self.manufacturer = manufacturer
+        self.model = model
+        self.firmwareRevision = firmwareRevision
+        self.serialNumber = serialNumber
+        self.physicalCapacity = physicalCapacity
+        self.managedCapacity = managedCapacity
+    }
+}
+
+public struct ESASystemSettingsPage: Equatable, Sendable {
+    public let deviceTimestamp: UInt32
+    public let gmtOffsetMinutes: Int16
+    public let name: String
+
+    public init(deviceTimestamp: UInt32, gmtOffsetMinutes: Int16, name: String) {
+        self.deviceTimestamp = deviceTimestamp
+        self.gmtOffsetMinutes = gmtOffsetMinutes
+        self.name = name
+    }
+}
+
+public struct ESAFirmwarePage: Equatable, Sendable {
+    public let major: UInt8
+    public let minor: UInt8
+    public let buildNumber: UInt32
+    public let releaseDate: String
+    public let architecture: String
+    public let versionString: String
+    public let featureFlags: UInt32
+    public let extraFeatures: UInt32
+
+    public init(
+        major: UInt8,
+        minor: UInt8,
+        buildNumber: UInt32,
+        releaseDate: String,
+        architecture: String,
+        versionString: String,
+        featureFlags: UInt32 = 0,
+        extraFeatures: UInt32 = 0
+    ) {
+        self.major = major
+        self.minor = minor
+        self.buildNumber = buildNumber
+        self.releaseDate = releaseDate
+        self.architecture = architecture
+        self.versionString = versionString
+        self.featureFlags = featureFlags
+        self.extraFeatures = extraFeatures
+    }
+
+    public var displayVersion: String {
+        versionString.isEmpty ? "\(major).\(minor).\(buildNumber)" : versionString
+    }
+}
+
+public struct ESAOptionsPage: Equatable, Sendable {
+    public let yellowThresholdWhole: UInt8
+    public let yellowThresholdHundredths: UInt8
+    public let redThresholdWhole: UInt8
+    public let redThresholdHundredths: UInt8
+    public let useUnprotectedCapacity: Bool
+    public let realtimeDataCheck: Bool
+    public let backgroundScrubType: UInt8
+    public let backgroundScrubParam: UInt32
+
+    public var yellowThresholdPercent: Double {
+        Double(yellowThresholdWhole) + Double(yellowThresholdHundredths) / 100.0
+    }
+
+    public var redThresholdPercent: Double {
+        Double(redThresholdWhole) + Double(redThresholdHundredths) / 100.0
+    }
+
+    public init(
+        yellowThresholdWhole: UInt8 = 85,
+        yellowThresholdHundredths: UInt8 = 0,
+        redThresholdWhole: UInt8 = 95,
+        redThresholdHundredths: UInt8 = 0,
+        useUnprotectedCapacity: Bool = false,
+        realtimeDataCheck: Bool = true,
+        backgroundScrubType: UInt8 = 0,
+        backgroundScrubParam: UInt32 = 0
+    ) {
+        self.yellowThresholdWhole = yellowThresholdWhole
+        self.yellowThresholdHundredths = yellowThresholdHundredths
+        self.redThresholdWhole = redThresholdWhole
+        self.redThresholdHundredths = redThresholdHundredths
+        self.useUnprotectedCapacity = useUnprotectedCapacity
+        self.realtimeDataCheck = realtimeDataCheck
+        self.backgroundScrubType = backgroundScrubType
+        self.backgroundScrubParam = backgroundScrubParam
+    }
+}
+
+public struct ESAOptions2Page: Equatable, Sendable {
+    public let featureStatesMask: UInt64
+    public let spinDownDelayMinutes: UInt16
+    public let port1IPAddress: String
+    public let port1SubnetMask: String
+    public let port1Gateway: String
+    public let port1MTU: UInt16
+    public let port2IPAddress: String
+    public let port2SubnetMask: String
+    public let port2Gateway: String
+    public let port2MTU: UInt16
+
+    public var dualDiskRedundancy: Bool {
+        (featureStatesMask & (1 << 56)) != 0
+    }
+
+    public init(
+        featureStatesMask: UInt64 = 0,
+        spinDownDelayMinutes: UInt16 = 0,
+        port1IPAddress: String = "0.0.0.0",
+        port1SubnetMask: String = "255.255.255.0",
+        port1Gateway: String = "0.0.0.0",
+        port1MTU: UInt16 = 1500,
+        port2IPAddress: String = "0.0.0.0",
+        port2SubnetMask: String = "255.255.255.0",
+        port2Gateway: String = "0.0.0.0",
+        port2MTU: UInt16 = 1500
+    ) {
+        self.featureStatesMask = featureStatesMask
+        self.spinDownDelayMinutes = spinDownDelayMinutes
+        self.port1IPAddress = port1IPAddress
+        self.port1SubnetMask = port1SubnetMask
+        self.port1Gateway = port1Gateway
+        self.port1MTU = port1MTU
+        self.port2IPAddress = port2IPAddress
+        self.port2SubnetMask = port2SubnetMask
+        self.port2Gateway = port2Gateway
+        self.port2MTU = port2MTU
+    }
+}
+
+public struct ESALUNVolume: Identifiable, Equatable, Sendable {
+    public var id: Int { Int(lunID) }
+    public let lunID: UInt8
+    public let uniqueID: UInt16
+    public let maxCapacityBytes: UInt64
+    public let usedCapacityBytes: UInt64
+    public let partitionScheme: UInt8
+    public let partitionCount: UInt8
+    public let formatType: UInt8
+    public var name: String
+    public var iSCSITargetName: String
+    public var connectedInitiators: [String]
+    public var chapEnabled: Bool
+
+    /// When `true`, the volume is restricted to a single iSCSI initiator (the safe Drobo
+    /// default). When `false`, the volume is exposed to a clustered / multi-host array.
+    /// Decoded from the 0x0b ESASetSingleInitiator mode page.
+    public var singleInitiator: Bool
+
+    public init(
+        lunID: UInt8,
+        uniqueID: UInt16 = 0,
+        maxCapacityBytes: UInt64,
+        usedCapacityBytes: UInt64 = 0,
+        partitionScheme: UInt8 = 2,
+        partitionCount: UInt8 = 1,
+        formatType: UInt8 = 0x80,
+        name: String = "",
+        iSCSITargetName: String = "",
+        connectedInitiators: [String] = [],
+        chapEnabled: Bool = false,
+        singleInitiator: Bool = true
+    ) {
+        self.lunID = lunID
+        self.uniqueID = uniqueID
+        self.maxCapacityBytes = maxCapacityBytes
+        self.usedCapacityBytes = usedCapacityBytes
+        self.partitionScheme = partitionScheme
+        self.partitionCount = partitionCount
+        self.formatType = formatType
+        self.name = name
+        self.iSCSITargetName = iSCSITargetName
+        self.connectedInitiators = connectedInitiators
+        self.chapEnabled = chapEnabled
+        self.singleInitiator = singleInitiator
+    }
+}
+
+public struct ESANetworkInterfaceInfo: Identifiable, Equatable, Sendable {
+    public let id: Int
+    public let ipAddress: String
+    public let subnetMask: String
+    public let gateway: String
+    public let mtu: UInt32
+    public let macOrName: String
+
+    public init(
+        id: Int,
+        ipAddress: String,
+        subnetMask: String,
+        gateway: String = "0.0.0.0",
+        mtu: UInt32 = 1500,
+        macOrName: String = ""
+    ) {
+        self.id = id
+        self.ipAddress = ipAddress
+        self.subnetMask = subnetMask
+        self.gateway = gateway
+        self.mtu = mtu
+        self.macOrName = macOrName
+    }
+}
+
+public struct UsedCapacityEntry: Equatable, Sendable {
+    public let lunID: UInt8
+    public let uniqueID: UInt16
+    public let usedBytes: UInt64
+
+    public init(lunID: UInt8, uniqueID: UInt16, usedBytes: UInt64) {
+        self.lunID = lunID
+        self.uniqueID = uniqueID
+        self.usedBytes = usedBytes
+    }
+}
+
+// MARK: - Byte-Exact Parsers & Generators
+
+public enum ESAModePageCodec {
+
+    /// Strips the 8-byte SCSI MODE SENSE(10) parameter header if present so all parsers
+    /// operate on `[0] == 0x7a` (or `0x3a`), `[1] == subPage`.
+    public static func extractModePageSlice(_ raw: Data) -> Data {
+        guard raw.count >= 2 else { return raw }
+        let b0 = raw[raw.startIndex]
+        if (b0 & 0x3F) == 0x3A {
+            return raw
+        }
+        if raw.count >= 10 {
+            let b8 = raw[raw.startIndex + 8]
+            if (b8 & 0x3F) == 0x3A {
+                return raw.subdata(in: (raw.startIndex + 8)..<raw.endIndex)
+            }
+        }
+        return raw
+    }
+
+    private static func validateHeader(
+        _ b: UnsafeBufferPointer<UInt8>,
+        expectedSubPage: UInt8,
+        minLength: Int,
+        context: String
+    ) throws {
+        guard b.count >= minLength else {
+            throw ESAError.truncatedData(expected: minLength, actual: b.count, context: context)
+        }
+        guard (b[0] & 0x3F) == 0x3A && b[1] == expectedSubPage else {
+            throw ESAError.invalidHeader(pageCode: b[0], subPage: b[1], expectedSubPage: expectedSubPage)
+        }
+    }
+
+    // MARK: 0x06 ESAProtocolVersion (parse @ 0x10009b76c)
+
+    public static func parseProtocolVersion(_ raw: Data) throws -> ESAProtocolVersionPage {
+        let page = extractModePageSlice(raw)
+        return try page.withUnsafeBytes { rawBuf in
+            let b = rawBuf.bindMemory(to: UInt8.self)
+            try validateHeader(b, expectedSubPage: 0x06, minLength: 6, context: "ESAProtocolVersion")
+            return ESAProtocolVersionPage(major: b[4], minor: b[5])
+        }
+    }
+
+    // MARK: 0x01 ESAConfigurationInfo (parse @ 0x10009bc4c)
+
+    public static func parseConfigurationInfo(_ raw: Data) throws -> ESAConfigurationPage {
+        let page = extractModePageSlice(raw)
+        return try page.withUnsafeBytes { rawBuf in
+            let b = rawBuf.bindMemory(to: UInt8.self)
+            try validateHeader(b, expectedSubPage: 0x01, minLength: 0x0f, context: "ESAConfigurationInfo")
+            let demo = b.count >= 0x14 ? Wire.be32(b, 0x10) : 0
+            let scale = b.count >= 0x18 ? Wire.be32(b, 0x14) : 1
+            let ro = b.count >= 0x1c ? Wire.be32(b, 0x18) : 0
+            return ESAConfigurationPage(
+                maxSlotCount: b[4],
+                maxLUNCount: b[6],
+                maxLUNSize: Wire.be64(b, 7),
+                demoMode: demo,
+                scaleFactor: scale,
+                readOnlyMode: ro
+            )
+        }
+    }
+
+    // MARK: 0x02 ESACapacityInfo / ESACapacityInfoPT (parse @ 0x10009c8e6 / 0x10009caf4)
+
+    public static func parseCapacityInfo(_ raw: Data) throws -> ESACapacityPage {
+        let page = extractModePageSlice(raw)
+        return try page.withUnsafeBytes { rawBuf in
+            let b = rawBuf.bindMemory(to: UInt8.self)
+            try validateHeader(b, expectedSubPage: 0x02, minLength: 0x24, context: "ESACapacityInfo")
+            let freeProt = Wire.be64(b, 0x04)
+            let usedProt = Wire.be64(b, 0x0c)
+            let totalProt = Wire.be64(b, 0x14)
+            let totalUnprot = Wire.be64(b, 0x1c)
+            if b.count >= 0x3c {
+                return ESACapacityPage(
+                    freeProtected: freeProt,
+                    usedProtected: usedProt,
+                    totalProtected: totalProt,
+                    totalUnprotected: totalUnprot,
+                    freePT: Wire.be64(b, 0x24),
+                    usedPT: Wire.be64(b, 0x2c),
+                    totalPT: Wire.be64(b, 0x34)
+                )
+            }
+            return ESACapacityPage(
+                freeProtected: freeProt,
+                usedProtected: usedProt,
+                totalProtected: totalProt,
+                totalUnprotected: totalUnprot
+            )
+        }
+    }
+
+    // MARK: 0x09 ESAStatusInfo (parse @ 0x10009be82)
+
+    public static func parseStatusInfo(_ raw: Data) throws -> ESAStatusPage {
+        let page = extractModePageSlice(raw)
+        return try page.withUnsafeBytes { rawBuf in
+            let b = rawBuf.bindMemory(to: UInt8.self)
+            try validateHeader(b, expectedSubPage: 0x09, minLength: 0x0c, context: "ESAStatusInfo")
+            let status = Wire.be32(b, 0x04)
+            let relayout = Wire.be32(b, 0x08)
+            let diskPack = b.count >= 0x10 ? Wire.be32(b, 0x0c) : 0
+            let extra0 = b.count >= 0x14 ? Wire.be32(b, 0x10) : 0
+            let extra1 = b.count >= 0x18 ? Wire.be32(b, 0x14) : 0
+            return ESAStatusPage(
+                statusFlags: ESAStatusFlags(rawValue: status),
+                relayoutCount: relayout,
+                diskPackStatus: diskPack,
+                extraStatus0: extra0,
+                extraStatus1: extra1
+            )
+        }
+    }
+
+    // MARK: 0x05 ESASystemSettings (parse @ 0x10009b8ea, generate @ 0x10009baa0)
+
+    public static func parseSystemSettings(_ raw: Data) throws -> ESASystemSettingsPage {
+        let page = extractModePageSlice(raw)
+        return try page.withUnsafeBytes { rawBuf in
+            let b = rawBuf.bindMemory(to: UInt8.self)
+            try validateHeader(b, expectedSubPage: 0x05, minLength: 0x2a, context: "ESASystemSettings")
+            let ts = Wire.be32(b, 0x04)
+            let gmt = Wire.be16Signed(b, 0x08)
+            let name = Wire.cString(b, 0x0a, maxLength: 0x20)
+            return ESASystemSettingsPage(deviceTimestamp: ts, gmtOffsetMinutes: gmt, name: name)
+        }
+    }
+
+    public static func generateSystemSettings(
+        timestamp: UInt32,
+        gmtOffsetMinutes: Int16,
+        name: String
+    ) -> Data {
+        let total = 0x2a
+        var buf = [UInt8](repeating: 0, count: total)
+        buf[0] = ESACDB.modePageCode
+        buf[1] = ESASubPage.systemSettings.rawValue
+        Wire.putBE16(&buf, 2, UInt16(total - 4))
+        Wire.putBE32(&buf, 4, timestamp)
+        Wire.putBE16(&buf, 8, UInt16(bitPattern: gmtOffsetMinutes))
+        let utf8 = Array(name.utf8.prefix(0x1f))
+        buf.replaceSubrange(10..<(10 + utf8.count), with: utf8)
+        return Data(buf)
+    }
+
+    // MARK: 0x08 ESAFirmwareInfo (parse @ 0x10009f1a0)
+
+    public static func parseFirmwareInfo(_ raw: Data) throws -> ESAFirmwarePage {
+        let page = extractModePageSlice(raw)
+        return try page.withUnsafeBytes { rawBuf in
+            let b = rawBuf.bindMemory(to: UInt8.self)
+            try validateHeader(b, expectedSubPage: 0x08, minLength: 0x2a, context: "ESAFirmwareInfo")
+            let major = b[4]
+            let minor = b[5]
+            var build = UInt32(Wire.be16(b, 6))
+            let releaseDate = Wire.cString(b, 10, maxLength: 0x20)
+            let arch = b.count >= 0x3a ? Wire.cString(b, 0x2a, maxLength: 0x10) : ""
+            let verStr = b.count > 0x3a ? Wire.cString(b, 0x3a, maxLength: min(0x80, b.count - 0x3a)) : ""
+
+            var features: UInt32 = 0
+            var extraFeat: UInt32 = 0
+            if b.count >= 0xbe {
+                features = Wire.be32(b, 0xba)
+            }
+            if b.count >= 0xd0 && (features & 0x8000_0000) != 0 {
+                extraFeat = Wire.be32(b, 0xca)
+                if (extraFeat & 0x0000_0100) != 0 && b.count >= 0xd2 {
+                    build = Wire.be32(b, 0xce)
+                }
+            }
+            return ESAFirmwarePage(
+                major: major,
+                minor: minor,
+                buildNumber: build,
+                releaseDate: releaseDate,
+                architecture: arch,
+                versionString: verStr,
+                featureFlags: features,
+                extraFeatures: extraFeat
+            )
+        }
+    }
+
+    // MARK: 0x03 ESASlotInfo (parse @ 0x10009cfb0 + ESASlotInfoStruct::parse @ 0x10009cce4)
+
+    public static func parseSlotInfo(_ raw: Data, recordStride: Int = 0x44) throws -> [ESADriveBay] {
+        let page = extractModePageSlice(raw)
+        return try page.withUnsafeBytes { rawBuf in
+            let b = rawBuf.bindMemory(to: UInt8.self)
+            try validateHeader(b, expectedSubPage: 0x03, minLength: 5, context: "ESASlotInfo")
+            let count = Int(b[4])
+            guard count > 0, b.count > 5 else { return [] }
+            var bays: [ESADriveBay] = []
+            var offset = 5
+            for _ in 0..<count {
+                guard offset + recordStride <= b.count else { break }
+                let slotID = b[offset + 2]
+                let physCap = Wire.be64(b, offset + 3)
+                let mgdCap = Wire.be64(b, offset + 0x0b)
+                let status = b[offset + 0x13]
+                let vendor = Wire.cString(b, offset + 0x14, maxLength: 0x20)
+                let model = Wire.cString(b, offset + 0x34, maxLength: 0x10)
+                bays.append(ESADriveBay(
+                    slotID: slotID,
+                    rawStatus: status,
+                    manufacturer: vendor,
+                    model: model,
+                    physicalCapacity: physCap,
+                    managedCapacity: mgdCap
+                ))
+                offset += recordStride
+            }
+            return bays
+        }
+    }
+
+    // MARK: 0x35 ESASlotInfo2 (parse @ 0x10009d8c4 + ESASlotInfoStruct2::parse @ 0x10009d534)
+
+    public static func parseSlotInfo2(_ raw: Data) throws -> [ESADriveBay] {
+        let page = extractModePageSlice(raw)
+        return try page.withUnsafeBytes { rawBuf in
+            let b = rawBuf.bindMemory(to: UInt8.self)
+            try validateHeader(b, expectedSubPage: 0x35, minLength: 0x0c, context: "ESASlotInfo2")
+            let count = Int(b[8])
+            let stride = max(0x6c, Int(b[9]))
+            guard count > 0, b.count >= 0x0c + 0x6c else { return [] }
+            var bays: [ESADriveBay] = []
+            var offset = 0x0c
+            for _ in 0..<count {
+                guard offset + 0x6c <= b.count else { break }
+                let slotID = b[offset + 0]
+                let status = b[offset + 1]
+                let errCount = Wire.be16(b, offset + 2)
+                let diskState = Wire.be32(b, offset + 4)
+                let kind = ESADriveBay.DiskKind(rawValue: b[offset + 8]) ?? .unknown
+                let temp = b[offset + 9]
+                let life = b[offset + 10]
+                let rpm = b[offset + 11]
+                let vendorModel = Wire.cString(b, offset + 0x0c, maxLength: 0x2c)
+                let fwRev = Wire.cString(b, offset + 0x38, maxLength: 0x0c)
+                let serial = Wire.cString(b, offset + 0x44, maxLength: 0x18)
+                let physCap = Wire.be64(b, offset + 0x5c)
+                let mgdCap = Wire.be64(b, offset + 0x64)
+
+                bays.append(ESADriveBay(
+                    slotID: slotID,
+                    rawStatus: status,
+                    errorCount: errCount,
+                    diskState: diskState,
+                    diskKind: kind,
+                    temperatureCelsius: temp,
+                    lifeRemainingPercent: life,
+                    rotationalSpeedCode: rpm,
+                    manufacturer: vendorModel,
+                    model: vendorModel,
+                    firmwareRevision: fwRev,
+                    serialNumber: serial,
+                    physicalCapacity: physCap,
+                    managedCapacity: mgdCap
+                ))
+                offset += stride
+            }
+            return bays
+        }
+    }
+
+    // MARK: 0x04 / 0x07 ESALUNInfo & ESALUNInfo2 (parse @ 0x10009df6e / 0x10009e11c)
+
+    public static func parseLUNInfo(_ raw: Data) throws -> [ESALUNVolume] {
+        let page = extractModePageSlice(raw)
+        return try page.withUnsafeBytes { rawBuf in
+            let b = rawBuf.bindMemory(to: UInt8.self)
+            guard b.count >= 5 else {
+                throw ESAError.truncatedData(expected: 5, actual: b.count, context: "ESALUNInfo")
+            }
+            let subPage = b[1]
+            guard (b[0] & 0x3F) == 0x3A && (subPage == 0x04 || subPage == 0x07) else {
+                throw ESAError.invalidHeader(pageCode: b[0], subPage: subPage, expectedSubPage: 0x04)
+            }
+            // The device zero-pads the page to its full LUN slot capacity, and the
+            // declared slot count (b[4]) can exceed the records physically present
+            // (verified on live B810i: b[4]=0x0b but the page holds only 8 records).
+            // Clamp to what fits, then drop unprovisioned (all-zero) slots below.
+            let declaredCount = Int(b[4])
+            let recordsPresent = (b.count - 5) / 0x13
+            let count = min(declaredCount, recordsPresent)
+            var luns: [ESALUNVolume] = []
+            for i in 0..<count {
+                let base = 5 + i * 0x13
+                let lunID = b[base + 2]
+                let maxCap = Wire.be64(b, base + 3)
+                guard maxCap > 0 else { continue } // unprovisioned slot (zeros)
+                if subPage == 0x07 {
+                    let partScheme = b[base + 0x0b]
+                    let partCount = b[base + 0x0c]
+                    let fmtType = b[base + 0x0d]
+                    let uniqueID = Wire.be16(b, base + 0x0e)
+                    luns.append(ESALUNVolume(
+                        lunID: lunID,
+                        uniqueID: uniqueID,
+                        maxCapacityBytes: maxCap,
+                        partitionScheme: partScheme,
+                        partitionCount: partCount,
+                        formatType: fmtType
+                    ))
+                } else {
+                    let usedCap = Wire.be64(b, base + 0x0b)
+                    luns.append(ESALUNVolume(
+                        lunID: lunID,
+                        maxCapacityBytes: maxCap,
+                        usedCapacityBytes: usedCap
+                    ))
+                }
+            }
+            return luns
+        }
+    }
+
+    public static func generateLUNInfoRecord(lunID: UInt8, maxCapacity: UInt64, extra: UInt64) -> [UInt8] {
+        var rec = [UInt8](repeating: 0, count: 0x13)
+        rec[0] = 0x11
+        rec[1] = 0x00
+        rec[2] = lunID
+        Wire.putBE64(&rec, 3, maxCapacity)
+        Wire.putBE64(&rec, 0x0b, extra)
+        return rec
+    }
+
+    public static func generateLUNInfoPage(records: [[UInt8]], subPage: UInt8 = 0x04) -> Data {
+        let count = records.count
+        var buf = [UInt8](repeating: 0, count: 5 + count * 0x13)
+        buf[0] = ESACDB.modePageCode
+        buf[1] = subPage
+        Wire.putBE16(&buf, 2, UInt16(count * 0x13 + 1))
+        buf[4] = UInt8(clamping: count)
+        for (idx, rec) in records.enumerated() {
+            let off = 5 + idx * 0x13
+            buf.replaceSubrange(off..<(off + 0x13), with: rec.prefix(0x13))
+        }
+        return Data(buf)
+    }
+
+    // MARK: 0x30 ESAOptions (parse @ 0x10009f89e)
+
+    public static func parseOptions(_ raw: Data) throws -> ESAOptionsPage {
+        let page = extractModePageSlice(raw)
+        return try page.withUnsafeBytes { rawBuf in
+            let b = rawBuf.bindMemory(to: UInt8.self)
+            try validateHeader(b, expectedSubPage: 0x30, minLength: 0x0d, context: "ESAOptions")
+            let flags = b[6]
+            return ESAOptionsPage(
+                yellowThresholdWhole: b[4],
+                yellowThresholdHundredths: b[0x0b],
+                redThresholdWhole: b[5],
+                redThresholdHundredths: b[0x0c],
+                useUnprotectedCapacity: flags > 0x3f,
+                realtimeDataCheck: (flags & 0x30) != 0,
+                backgroundScrubType: flags & 0x0f,
+                backgroundScrubParam: Wire.be32(b, 7)
+            )
+        }
+    }
+
+    // MARK: 0x31 ESAOptions2 (parse @ 0x10009fb22)
+
+    public static func parseOptions2(_ raw: Data) throws -> ESAOptions2Page {
+        let page = extractModePageSlice(raw)
+        return try page.withUnsafeBytes { rawBuf in
+            let b = rawBuf.bindMemory(to: UInt8.self)
+            try validateHeader(b, expectedSubPage: 0x31, minLength: 0x2a, context: "ESAOptions2")
+            return ESAOptions2Page(
+                featureStatesMask: Wire.be64(b, 4),
+                spinDownDelayMinutes: Wire.be16(b, 0x0c),
+                port1IPAddress: Wire.ipv4String(Wire.be32(b, 0x0e)),
+                port1SubnetMask: Wire.ipv4String(Wire.be32(b, 0x12)),
+                port1Gateway: Wire.ipv4String(Wire.be32(b, 0x16)),
+                port1MTU: Wire.be16(b, 0x1a),
+                port2IPAddress: Wire.ipv4String(Wire.be32(b, 0x1c)),
+                port2SubnetMask: Wire.ipv4String(Wire.be32(b, 0x20)),
+                port2Gateway: Wire.ipv4String(Wire.be32(b, 0x24)),
+                port2MTU: Wire.be16(b, 0x28)
+            )
+        }
+    }
+
+    // MARK: 0x32 ESAModePageB1200NetworkInterfaces (parse @ 0x10009ff6a)
+
+    public static func parseNetworkInterfaces(_ raw: Data) throws -> [ESANetworkInterfaceInfo] {
+        let page = extractModePageSlice(raw)
+        return try page.withUnsafeBytes { rawBuf in
+            let b = rawBuf.bindMemory(to: UInt8.self)
+            try validateHeader(b, expectedSubPage: 0x32, minLength: 0x148, context: "ESAB1200NetworkInterfaces")
+            var out: [ESANetworkInterfaceInfo] = []
+            for idx in 0..<4 {
+                let base = 0x08 + idx * 0x50
+                let ip = Wire.ipv4String(Wire.be32(b, base + 0x04))
+                let mask = Wire.ipv4String(Wire.be32(b, base + 0x08))
+                let gw = Wire.ipv4String(Wire.be32(b, base + 0x0c))
+                let mtu = Wire.be32(b, base + 0x10)
+                let label = Wire.cString(b, base + 0x20, maxLength: 0x20)
+                out.append(ESANetworkInterfaceInfo(
+                    id: idx,
+                    ipAddress: ip,
+                    subnetMask: mask,
+                    gateway: gw,
+                    mtu: mtu,
+                    macOrName: label
+                ))
+            }
+            return out
+        }
+    }
+
+    // MARK: 0x12 / 0x14 ESAiSCSIAdmin (generate @ 0x1000a12d6, parse @ 0x1000a1246)
+
+    public static func generateISCSIAdmin(
+        fieldA: String,
+        fieldB: String,
+        subPage: UInt8 = 0x12
+    ) -> Data {
+        let total = 0x208
+        var buf = [UInt8](repeating: 0, count: total)
+        buf[0] = ESACDB.modePageCode
+        buf[1] = subPage
+        Wire.putBE16(&buf, 2, UInt16(total))
+        buf[4] = 0x01
+        let aBytes = Array(fieldA.utf8.prefix(0x50))
+        let bBytes = Array(fieldB.utf8.prefix(0x50))
+        buf.replaceSubrange(5..<(5 + aBytes.count), with: aBytes)
+        buf.replaceSubrange(0x56..<(0x56 + bBytes.count), with: bBytes)
+        ESACipher.xorInPlace(&buf, range: 5..<(5 + 0x51))
+        ESACipher.xorInPlace(&buf, range: 0x56..<(0x56 + 0x51))
+        return Data(buf)
+    }
+
+    public static func parseISCSIAdmin(_ raw: Data) throws -> (fieldA: String, fieldB: String) {
+        let page = extractModePageSlice(raw)
+        guard page.count >= 0xa7 else {
+            throw ESAError.truncatedData(expected: 0xa7, actual: page.count, context: "ESAiSCSIAdmin")
+        }
+        let aDec = ESACipher.xor(Array(page[5..<(5 + 0x51)]))
+        let bDec = ESACipher.xor(Array(page[0x56..<(0x56 + 0x51)]))
+        let strA = aDec.withUnsafeBufferPointer { Wire.cString($0, 0, maxLength: 0x51) }
+        let strB = bDec.withUnsafeBufferPointer { Wire.cString($0, 0, maxLength: 0x51) }
+        return (strA, strB)
+    }
+
+    // MARK: 0x0a ESASetCHAP (generate @ 0x1000a166a, parse @ 0x1000a1602)
+
+    public static func generateSetCHAP(secret: String, flag: UInt8 = 1) -> Data {
+        let total = 0x20
+        var buf = [UInt8](repeating: 0, count: total)
+        buf[0] = ESACDB.modePageCode
+        buf[1] = ESASubPage.setCHAP.rawValue
+        Wire.putBE16(&buf, 2, UInt16(total))
+        buf[4] = 0x01
+        buf[5] = flag
+        let sBytes = Array(secret.utf8.prefix(0x10))
+        buf.replaceSubrange(6..<(6 + sBytes.count), with: sBytes)
+        ESACipher.xorInPlace(&buf, range: 6..<(6 + 0x11))
+        return Data(buf)
+    }
+
+    public static func parseSetCHAP(_ raw: Data) throws -> (secret: String, flag: UInt8) {
+        let page = extractModePageSlice(raw)
+        guard page.count >= 0x17 else {
+            throw ESAError.truncatedData(expected: 0x17, actual: page.count, context: "ESASetCHAP")
+        }
+        let dec = ESACipher.xor(Array(page[6..<(6 + 0x11)]))
+        let secret = dec.withUnsafeBufferPointer { Wire.cString($0, 0, maxLength: 0x11) }
+        return (secret, page[5])
+    }
+
+    // MARK: 0x15 ESALUNMappingInfo (generate @ 0x1000a14fc, parse @ 0x1000a1468)
+
+    public static func generateLUNMapping(lunID: UInt8, index: UInt16, name: String) -> Data {
+        let total = 0x21
+        var buf = [UInt8](repeating: 0, count: total)
+        buf[0] = ESACDB.modePageCode
+        buf[1] = ESASubPage.lunMappingInfo.rawValue
+        Wire.putBE16(&buf, 2, UInt16(total))
+        buf[4] = 0x01
+        buf[5] = lunID
+        Wire.putBE16(&buf, 6, index)
+        let nBytes = Array(name.utf8.prefix(0x18))
+        buf.replaceSubrange(8..<(8 + nBytes.count), with: nBytes)
+        return Data(buf)
+    }
+
+    public static func parseLUNMapping(_ raw: Data) throws -> (lunID: UInt8, index: UInt16, name: String) {
+        let page = extractModePageSlice(raw)
+        return try page.withUnsafeBytes { rawBuf in
+            let b = rawBuf.bindMemory(to: UInt8.self)
+            try validateHeader(b, expectedSubPage: 0x15, minLength: 0x21, context: "ESALUNMappingInfo")
+            return (b[5], Wire.be16(b, 6), Wire.cString(b, 8, maxLength: 0x19))
+        }
+    }
+
+    // MARK: 0x0b ESASetSingleInitiator (generate @ ESASetSingleInitiator::parse @ 0x1000a177a,
+    //        calculateModePageSize @ 0x1000a17fc → 0x10). Per-LUN host access mode.
+    //        Page layout: [0]=0x7a [1]=0x0b [2..3]=BE16(len) [4]=count
+    //        then per entry (stride 2): [5+2i]=lunID  [6+2i]=enforceSingleInitiator (1=single, 0=multi-host)
+
+    public static func generateSetSingleInitiator(lunID: UInt8, enforce: Bool) -> Data {
+        // calculateModePageSize returns 0x10; one entry.
+        let total = 0x10
+        var buf = [UInt8](repeating: 0, count: total)
+        buf[0] = ESACDB.modePageCode
+        buf[1] = ESASubPage.setSingleInitiator.rawValue
+        Wire.putBE16(&buf, 2, UInt16(total))
+        buf[4] = 0x01
+        buf[5] = lunID
+        buf[6] = enforce ? 0x01 : 0x00
+        return Data(buf)
+    }
+
+    public static func parseSetSingleInitiator(_ raw: Data) throws -> [(lunID: UInt8, enforce: Bool)] {
+        let page = extractModePageSlice(raw)
+        return try page.withUnsafeBytes { rawBuf in
+            let b = rawBuf.bindMemory(to: UInt8.self)
+            try validateHeader(b, expectedSubPage: 0x0b, minLength: 6, context: "ESASetSingleInitiator")
+            let count = Int(b[4])
+            var out: [(lunID: UInt8, enforce: Bool)] = []
+            for i in 0..<count {
+                let base = 5 + i * 2
+                guard base + 2 <= b.count else { break }
+                out.append((b[base], b[base + 1] != 0))
+            }
+            return out
+        }
+    }
+
+    // MARK: 0x0c ESASetUsedCapacity (generate @ 0x1000a18c2) — updates physical blue capacity LEDs
+
+    public static func generateSetUsedCapacity(_ entries: [UsedCapacityEntry]) -> Data {
+        let total = max(8, 6 + entries.count * 0x0b)
+        var buf = [UInt8](repeating: 0, count: total)
+        buf[0] = ESACDB.modePageCode
+        buf[1] = ESASubPage.setUsedCapacity.rawValue
+        Wire.putBE16(&buf, 2, UInt16(total - 4))
+        buf[4] = 0x01
+        buf[5] = UInt8(clamping: entries.count)
+        for (idx, item) in entries.enumerated() {
+            let off = 6 + idx * 0x0b
+            buf[off] = item.lunID
+            Wire.putBE16(&buf, off + 1, item.uniqueID)
+            Wire.putBE64(&buf, off + 3, item.usedBytes)
+        }
+        return Data(buf)
+    }
+
+    // MARK: 0x0d ESASetLUNName (generate @ 0x1000a1ab2)
+
+    public static func generateSetLUNName(lunID: UInt8, name: String) -> Data {
+        let total = 0x87
+        var buf = [UInt8](repeating: 0, count: total)
+        buf[0] = ESACDB.modePageCode
+        buf[1] = ESASubPage.setLUNName.rawValue
+        Wire.putBE16(&buf, 2, UInt16(total - 4))
+        buf[4] = 0x01
+        buf[5] = lunID
+        let nBytes = Array(name.utf8.prefix(0x80))
+        buf.replaceSubrange(6..<(6 + nBytes.count), with: nBytes)
+        return Data(buf)
+    }
+
+    // MARK: VPD 0x80 Device Serial (ESADeviceSerial::parse @ 0x10009b600)
+
+    public static func parseVPDSerial(_ raw: Data) throws -> String {
+        guard raw.count >= 0x10 else {
+            throw ESAError.truncatedData(expected: 0x10, actual: raw.count, context: "ESADeviceSerial")
+        }
+        return raw.withUnsafeBytes { rawBuf in
+            let b = rawBuf.bindMemory(to: UInt8.self)
+            if b[4] == UInt8(ascii: "D") && b[5] != 0 && b.count >= 0x13 {
+                var chars = Array(b[4..<min(b.count, 0x13)])
+                chars[1] = UInt8(ascii: "R")
+                return chars.withUnsafeBufferPointer { Wire.cString($0, 0, maxLength: chars.count) }
+            }
+            return Wire.cString(b, 4, maxLength: min(0x14, b.count - 4))
+        }
+    }
+}

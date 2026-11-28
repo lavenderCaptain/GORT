@@ -1,0 +1,56 @@
+// DroboLocalSCSIDriver.iig
+//
+// DriverKit interface (iig) for our DriverKit replacement of the vendor's
+// TrustedDataSCSIDriver.kext (Option B).
+//
+// Model (verified against the SCSIPeripheralsDriverKit.framework headers + tbd):
+//   * We subclass Apple's IOUserSCSIPeripheralDeviceType00 — the DriverKit
+//     initiator-side driver for a SCSI type-00 (direct-access) peripheral.
+//   * The framework OWNS the user-client / IOKit plumbing. A DriverKit dext
+//     CANNOT define a custom 11-method user-client (the framework tbd has no
+//     NewUserClient / externalMethod). The vendor kext's "11-selector" surface is
+//     a legacy-kext concept; in the dext model the same 11 logical operations are
+//     expressed as SCSI CDBs that the client sends over the framework's
+//     initiator path (UserSendCDB).
+//
+// What the dext implements vs. calls:
+//   IMPLEMENT (pure virtual):  UserDetermineDeviceCharacteristics(bool*)
+//   CALL      (framework):     UserSendCDB(cmd, resp)
+//                              UserSuspendServices() / UserResumeServices()
+//                              UserResetDevice(resp) / UserReportMediumBlockSize(&bs)
+//
+//   Vendor-specific CDBs (opcode 0xC0..0xFF) need exclusive access:
+//     UserSuspendServices() -> UserSendCDB() -> UserResumeServices()
+//
+// The DriverKit toolchain turns this .iig into the C++ class, metaclass and RPC
+// dispatch glue (the same pattern as Apple's Xcode DriverKit driver template).
+
+#ifndef DROBO_LOCAL_SCSI_DRIVER_H
+#define DROBO_LOCAL_SCSI_DRIVER_H
+
+#include <Availability.h>
+#include <DriverKit/IOService.iig>
+#include <SCSIPeripheralsDriverKit/IOUserSCSIPeripheralDeviceType00.iig>
+
+class DroboLocalSCSIDriver: public IOUserSCSIPeripheralDeviceType00
+{
+public:
+    // IOKit lifecycle (IOService). Start is the first call on a match; the
+    // provider is the IOSCSIPeripheralDeviceNub we are bound to (the Drobo LUN).
+    virtual kern_return_t
+    Start(IOService * provider) override;
+
+    virtual kern_return_t
+    Stop(IOService * provider) override;
+
+    // Sole pure virtual inherited from IOUserSCSIPeripheralDeviceType00.
+    // Signal that this is a usable type-00 direct-access device so the framework
+    // enables the initiator path (UserSendCDB / Suspend / Resume) for the
+    // management client. This is a management-only dext: we inject vendor CDBs
+    // (MODE SENSE/SELECT, 0xea, ATA pass-through); we do not implement the
+    // standard block-I/O path.
+    virtual kern_return_t
+    UserDetermineDeviceCharacteristics(bool * result) override;
+};
+
+#endif /* DROBO_LOCAL_SCSI_DRIVER_H */

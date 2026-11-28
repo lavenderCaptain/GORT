@@ -1,0 +1,53 @@
+# TM command XML -- node names (what the corpus confirms vs. does not)
+#
+# Grounding: Ghidra 11.4.3 decompiled corpus in analysis/decompiled_socket*/ plus
+# `nm`/`c++filt` on DDService64d.  Only names that survive as a *literal* in the
+# decompiled C are listed as CONFIRMED.  Names that are passed as *runtime
+# arguments* to the node accessors (and therefore elided in the decompile) are
+# listed as UNCONFIRMED -- do not hard-code a spelling the corpus does not prove.
+#
+# ---------------------------------------------------------------------------
+# CONFIRMED (byte-exact literals in the decompiled C)
+# ---------------------------------------------------------------------------
+# <TMCmdAck>     ACK envelope root          CmdAdapter::AcknowledgeCommand @ 0x1000ddee6
+# <CmdID>        ack command id (int)       "…<CmdID>%d</CmdID>…" (sprintf literal)
+# <Timeout>      ack timeout (int)          "…<Timeout>%d</Timeout>…" (sprintf literal)
+#   full ack format string (verbatim):
+#   "<TMCmdAck><CmdID>%d</CmdID><Timeout>%d</Timeout>%s</TMCmdAck>"
+#     note the trailing %s slot sits BEFORE </TMCmdAck>.
+#
+# DeviceID       device-id node (logged)    RouteCommand line 362: "RouteCommand - DeviceID = %s"
+# mESAID         ESA-identity field         ESALUN::getESAID* @ 0x10007fe02 / 0x10007fe5a
+#                (PNPManager::GetESAIDs @ 0x1000bef0c; getESAIDs @ 0x1000ad010)
+#
+# <DNASShareMapInfo>  NAS share-map node   (present in corpus; DNASShare path, not the
+#                                          TMCmd command envelope -- listed for completeness)
+#
+# ---------------------------------------------------------------------------
+# UNCONFIRMED (name is a runtime arg to the node accessor; elided in decompile)
+# ---------------------------------------------------------------------------
+# The TMCmd command-id node (the one holding the numeric eCmd* value).
+#   Read path:  TMCmd::operator TMCmd::ECommands() @ 0x100008cca
+#               -> UXMLNode::operator[]( <name> ) ; UXMLNode::GetNodeLong()
+#   The <name> is passed to:
+#               TMCmd::operator[](char const*)     @ 0x100008d52
+#               UXMLNode::operator[](char const*)  @ 0x10002988c
+#               UXMLNode::operator[](wchar_t const*)@ 0x1000902c4
+#   => the node holds an INTEGER (GetNodeLong) in range 0..103, or -1 (eCmdEmpty).
+#   => a plausible spelling is "<Command>" (RouteCommand logs "CmdID") but the
+#      corpus does NOT emit that literal -- treat it as unconfirmed.
+#
+# Per-command request/response body nodes (the <LUN>, <Name>, <Status>, <Code>,
+# <Message>, etc. that individual RouteCommand cases read/write) are likewise
+# runtime args and are not literals in the corpus.  To pin a specific one, read
+# that case body in analysis/decompiled_socket/RouteCommand_1000c6160.c (1373
+# lines, switch cases 0x2a..0x66) and the matching ESADevice::ExecuteCommand
+# handler -- then verify the spelling against a captured packet rather than
+# guessing from the decompile.
+#
+# ---------------------------------------------------------------------------
+# Related (for orientation, not TMCmd envelope names)
+# ---------------------------------------------------------------------------
+# eCmd command names (the VALUES, not node names):  analysis/ecmd-enum-table.txt
+#   104 entries, 0x00..0x67, null-terminated at 0x68.  id -> eCmd* name.
+#   Consumed by TMCmd::GetCmdName(ECommands) @ 0x100008d6e  ( (&TMCmdNames)[eCmd] ).

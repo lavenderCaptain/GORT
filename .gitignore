@@ -1,0 +1,31 @@
+# --- OS / editor / session artifacts ---
+.DS_Store
+*.profraw
+err.txt
+session-*.json
+
+# --- Xcode ---
+xcuserdata/
+*.xcuserstate
+DerivedData/
+build/
+*.ipa
+*.dSYM
+
+# --- CMake / C++ build outputs ---
+core/build/
+
+# --- Ghidra tool installs + downloads (re-downloadable, multi-GB) ---
+/ghidra/
+/ghidra11/
+ghidra_*.zip
+
+# --- Ghidra project databases (regeneratable, large) ---
+analysis/ghidra_proj/
+
+# --- Vendor binaries, kexts, app bundles (not our source) ---
+/DDService64d
+/kext/
+/Drobo Dashboard.app/
+/Install.app/
+analysis/kext_bin/
