@@ -23,6 +23,18 @@ ghidra_*.zip
 # --- Ghidra project databases (regeneratable, large) ---
 analysis/ghidra_proj/
 
+# --- Decompiled vendor code + Ghidra artifacts (live in ../reverse-drobo-private) ---
+analysis/decompiled/
+analysis/decompiled_kext/
+analysis/decompiled_kext_all/
+analysis/decompiled_socket/
+analysis/decompiled_socket2/
+analysis/kext_decompiled/
+analysis/ghidra_scripts/
+analysis/ghidra_*.log
+analysis/iscsi-strings.txt
+analysis/iscsi-symbols.txt
+
 # --- Vendor binaries, kexts, app bundles (not our source) ---
 /DDService64d
 /kext/
