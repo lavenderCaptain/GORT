@@ -19,11 +19,11 @@ An open, read-only monitor and control stack for the **Drobo B810i** iSCSI SAN a
 
 | Page | Meaning | Status |
 |---|---|---|
-| `0x04` | LUN/volume settings (v1) | ✅ aligned, write path verified against live firmware |
+| `0x04` | LUN/volume settings (v1) | ✅ read path live-verified; write CDB byte-exact but **never issued** (safe mode is the default) |
 | `0x33` | System telemetry (512 metrics) | ✅ byte-exact vs. two live units |
 | `0x34` | Drive-level telemetry | ✅ byte-exact vs. two live units |
-| `0x80` | Firmware-internal state | ⚠️ decoded, but **gated OFF** — probing it hangs the live firmware; do not enable |
-| `0x22` | User event log | 🚧 next |
+| `0x80` | Event log (ESAEventMessages mode page) | ⚠️ decoded, but **gated OFF** — B810i fw 2.0.1 hangs on it (live-verified on both units, same as `0x07`/`0x0b`) |
+| `0x22` | User event log — via the `0xea` sysop CDB, **not** a mode page | 🚧 next: the only event-history route on this generation |
 
 Decodes are pinned byte-for-byte to live captures (uptime, counters, and layout) in the conformance test suite, plus synthetic offset-proving vectors — so a regression in the framing math fails tests even with no Drobo on the network.
 
