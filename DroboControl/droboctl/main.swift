@@ -4,8 +4,9 @@
 //
 //  Fast read-only status & inspection CLI powered by DroboKit.
 //  Usage:
-//    droboctl                          # prints simulated B810i status (safe zero-hardware default)
-//    droboctl status --host 10.0.0.5   # strictly read-only TCP 5001 GORTMGMT poll
+//    droboctl                          # discovers a real B810i (UDP 5002) and prints status
+//    droboctl status --host 10.0.0.5   # strictly read-only TCP 5001 GORTMGMT poll of one host
+//    droboctl status --demo            # opt-in offline demo: simulated B810i (no hardware)
 //    droboctl discover [--timeout 3]   # UDP 5002 DRINETTM broadcast scan
 //    droboctl discover --hex           # additionally dump raw responder hex (protocol pinning)
 //
@@ -20,14 +21,19 @@ var targetHost: String?
 var timeout: Double = 2.0
 var showHex = false
 var asJSON = false
+var demoMode = false
+var probePages: [UInt8]?
 
 func printUsage() {
     print("""
     Usage:
-      droboctl [status] [--host <B810i-IP>] [--json]
-                                                 Read-only status (simulated if no --host)
+      droboctl [status] [--host <B810i-IP>] [--json] [--demo]
+                                                 Read-only status of a real B810i (discovered on the LAN); --demo = offline simulated B810i
       droboctl discover [--timeout <sec>] [--hex]
                                                  UDP 5002 DRINETTM broadcast scan
+      droboctl probe [--host <B810i-IP>] [--demo] [--pages 0x33,0x34,0x80]
+                                                 Raw Mode Sense capture of extended pages (0x33/0x34/0x80) with hex dump
+                                                 and decoded fields, for byte-exact conformance pinning
     """)
 }
 
@@ -39,6 +45,8 @@ while idx < args.count {
         subcommand = "status"
     case "discover", "scan":
         subcommand = "discover"
+    case "probe":
+        subcommand = "probe"
     case "--host", "-h":
         guard idx + 1 < args.count else { printUsage(); exit(2) }
         targetHost = args[idx + 1]
@@ -51,6 +59,22 @@ while idx < args.count {
         showHex = true
     case "--json":
         asJSON = true
+    case "--demo":
+        demoMode = true
+    case "--pages":
+        guard idx + 1 < args.count else { printUsage(); exit(2) }
+        var pages: [UInt8] = []
+        for token in args[idx + 1].split(separator: ",") {
+            let t = token.trimmingCharacters(in: .whitespaces)
+            let hex = t.lowercased().hasPrefix("0x") ? String(t.dropFirst(2)) : t
+            guard let page = UInt8(hex, radix: 16) ?? UInt8(t, radix: 10) else {
+                fputs("droboctl error: bad page id \(t)\n", stderr)
+                exit(2)
+            }
+            pages.append(page)
+        }
+        probePages = pages
+        idx += 1
     case "--help", "-?":
         printUsage()
         exit(0)
@@ -62,7 +86,7 @@ while idx < args.count {
 
 /// Machine-readable status (for scripting). Compact JSON, one object.
 func jsonPayload(_ snap: DroboSnapshot) -> Data {
-    let obj: [String: Any] = [
+    var obj: [String: Any] = [
         "name": snap.settings.name,
         "model": snap.modelName,
         "host": snap.host,
@@ -99,6 +123,37 @@ func jsonPayload(_ snap: DroboSnapshot) -> Data {
             ]
         }
     ]
+    if let info = snap.systemInfo {
+        obj["systemInfo"] = [
+            "uptimeSeconds": info.uptimeSeconds,
+            "counter2": info.counter2,
+            "counter3": info.counter3
+        ]
+    }
+    if let perf = snap.systemPerformance {
+        var perfObj: [String: Any] = [
+            "metricCount": perf.metricCount,
+            "extendedValue": perf.extendedValue,
+            "rawMetricsHex": perf.rawMetrics.map { String(format: "%02x", $0) }.joined()
+        ]
+        if let a = perf.leadingUInt64 { perfObj["metricBlob0"] = a }
+        if let b = perf.trailingUInt64 { perfObj["metricBlob1"] = b }
+        obj["systemPerformance"] = perfObj
+    }
+    if let page = snap.eventLog {
+        obj["eventLog"] = [
+            "messageIndex": page.messageIndex,
+            "declaredPageBytes": page.declaredPageBytes,
+            "entries": page.entries.map { e -> [String: Any] in
+                var o: [String: Any] = [
+                    "type": e.type,
+                    "eventID": e.eventID
+                ]
+                if let s = e.state { o["state"] = s }
+                return o
+            }
+        ]
+    }
     let data = try! JSONSerialization.data(withJSONObject: obj, options: [.sortedKeys])
     return data
 }
@@ -139,14 +194,168 @@ Task {
         return
     }
 
+    if subcommand == "probe" {
+        let pages = probePages ?? [0x33, 0x34, 0x80]
+        let sizes: [UInt8: UInt16] = [
+            0x33: 0x18,
+            0x34: 0x20,
+            0x35: 0x0c + 8 * 0x6c,
+            0x80: 0x1000
+        ]
+        let names: [UInt8: String] = [
+            0x33: "ESASystemInfo",
+            0x34: "ESASystemPerformance",
+            0x35: "ESASlotInfo2",
+            0x80: "ESAEventMessages"
+        ]
+
+        func hexDump(_ data: Data) -> String {
+            let bytes = Array(data)
+            var lines: [String] = []
+            for row in stride(from: 0, to: bytes.count, by: 16) {
+                let chunk = bytes[row..<min(row + 16, bytes.count)]
+                let hexPart = chunk.map { String(format: "%02x", $0) }.joined(separator: " ")
+                let ascii = chunk.map { c in (c >= 0x20 && c < 0x7f) ? Character(UnicodeScalar(c)) : "." }.map(String.init).joined()
+                lines.append(String(format: "  %04x  %-47@  |%@|", row, hexPart as NSString, ascii as NSString))
+            }
+            return lines.joined(separator: "\n")
+        }
+
+        func describe(_ subPage: UInt8, _ data: Data) -> String {
+            switch subPage {
+            case 0x33:
+                if let pg = try? ESAModePageCodec.parseSystemInfo(data) {
+                    let up = pg.uptimeSeconds
+                    return "uptimeSeconds = \(up) (\(up / 86400)d \((up % 86400) / 3600)h \((up % 3600) / 60)m \(up % 60)s)\n"
+                        + "  counter2 = \(pg.counter2)\n  counter3 = \(pg.counter3)"
+                }
+            case 0x34:
+                if let pg = try? ESAModePageCodec.parseSystemPerformance(data) {
+                    var out = "metricCount = \(pg.metricCount)"
+                    if let a = pg.leadingUInt64 { out += "\n  metricBlob[0] = \(a)" }
+                    if let b = pg.trailingUInt64 { out += "\n  metricBlob[1] = \(b)" }
+                    out += "\n  extendedValue = \(pg.extendedValue) (valid when metricCount > 1)"
+                    return out
+                }
+            case 0x35:
+                if let bays = try? ESAModePageCodec.parseSlotInfo2(data) {
+                    return bays.map { bay in
+                        "  bay \(bay.id + 1): \(bay.led.rawValue)  temp=\(bay.temperatureCelsius)\u{00b0}C  life=\(bay.lifeRemainingPercent)%  rpmCode=\(bay.rotationalSpeedCode)  \(bay.manufacturer)  \(bay.serialNumber)"
+                    }.joined(separator: "\n")
+                }
+            case 0x80:
+                if let pg = try? ESAModePageCodec.parseEventLog(data) {
+                    var out = "messageIndex = \(pg.messageIndex), declared = \(pg.declaredPageBytes) bytes, entries = \(pg.entries.count)"
+                    for e in pg.entries {
+                        let state = e.state.map { " state=0x" + String(format: "%02x", $0) } ?? ""
+                        out += "\n  [\(e.index)] type=0x\(String(format: "%02x", e.type))  eventID=0x\(String(format: "%08x", e.eventID))\(state)"
+                    }
+                    return out
+                }
+            default:
+                break
+            }
+            return "(no decoder for 0x\(String(format: "%02x", subPage)))"
+        }
+
+        do {
+            let client: DroboClient
+            if demoMode {
+                fputs("(probe: demo mode \u{2014} simulated B810i)\n", stderr)
+                let sim = SimulatedB810iTransport(scenario: .healthy, readOnlyLocked: true)
+                client = DroboClient(transport: sim)
+            } else {
+                guard let host = targetHost else {
+                    fputs("droboctl error: probe needs --host <B810i-IP> (or --demo).\n", stderr)
+                    exit(2)
+                }
+                let t = GortTCPTransport(host: host, port: GortProtocol.managementPort, readOnlyLocked: true)
+                try await t.connect()
+                client = DroboClient(transport: t)
+            }
+
+            for subPage in pages {
+                let size = sizes[subPage] ?? 0x40
+                let label = names[subPage] ?? "Unknown"
+                print("=== 0x\(String(format: "%02x", subPage)) \(label) ===")
+                do {
+                    let raw = try await client.modeSense(subPage: ESASubPage(rawValue: subPage)!, payloadSize: size)
+                    print("  length = \(raw.count) bytes")
+                    print(hexDump(raw))
+                    print("  decoded:")
+                    for line in describe(subPage, raw).components(separatedBy: "\n") {
+                        print("  " + line)
+                    }
+                } catch {
+                    print("  ERROR: \(error.localizedDescription)")
+                }
+                print()
+            }
+        } catch {
+            fputs("droboctl error: \(error.localizedDescription)\n", stderr)
+            exit(1)
+        }
+        return
+    }
+
     do {
         let snap: DroboSnapshot
-        if let targetHost {
-            snap = try await DroboDiscovery.probeHost(targetHost)
-        } else {
+        if demoMode {
+            // Opt-in offline demo: simulated B810i, no network traffic at all.
+            if targetHost != nil {
+                fputs("droboctl error: --demo and --host cannot be combined.\n", stderr)
+                exit(2)
+            }
+            fputs("(demo mode: simulated B810i — no real hardware contacted)\n", stderr)
             let sim = SimulatedB810iTransport(scenario: .healthy, readOnlyLocked: true)
-            let client = DroboClient(transport: sim)
+            let client = DroboClient(transport: sim, fetchEventLogPage: true) // simulator implements 0x80
             snap = try await client.pollSnapshot()
+        } else {
+            // Real-hardware-first: build a candidate list, then run a bounded read-only
+            // TCP 5001 probe against each. Order = remembered host (if any) first, then
+            // UDP 5002 responders. UDP discovery is unreliable on some firmware (the
+            // B810i may not answer broadcasts), so the remembered host is the fast path.
+            var candidates: [String] = []
+            if let targetHost, !targetHost.isEmpty {
+                candidates.append(targetHost)
+            } else {
+                if let saved = UserDefaults.standard.string(forKey: "drobo.savedHostAddress"),
+                   !saved.isEmpty {
+                    candidates.append(saved)
+                    fputs("  remembered host: \(saved)\n", stderr)
+                }
+                fputs("Searching for a Drobo B810i on this LAN (UDP 5002)…\n", stderr)
+                let hits = await Task.detached(priority: .userInitiated) {
+                    DroboDiscovery.scan(timeout: timeout)
+                }.value
+                if hits.isEmpty {
+                    fputs("  no UDP 5002 responder(s)\n", stderr)
+                } else {
+                    fputs("  responder(s): \(hits.map { $0.sourceAddress }.joined(separator: ", "))\n", stderr)
+                }
+                for hit in hits where !candidates.contains(hit.sourceAddress) {
+                    candidates.append(hit.sourceAddress)
+                }
+            }
+
+            var found: (DroboSnapshot, String)?
+            for c in candidates.prefix(3) {
+                fputs("  probing \(c) (TCP 5001, read-only)...\n", stderr)
+                if let s = try? await DroboDiscovery.probeHost(c) {
+                    found = (s, c)
+                    break
+                }
+            }
+            guard let (s, host) = found else {
+                let tried = candidates.isEmpty ? "(none)" : candidates.joined(separator: ", ")
+                fputs("droboctl error: could not reach a Drobo B810i (tried: \(tried)).\n", stderr)
+                fputs("  - target it explicitly: droboctl status --host <B810i-IP>\n", stderr)
+                fputs("  - offline demo (simulated, no hardware):  droboctl status --demo\n", stderr)
+                exit(1)
+            }
+            snap = s
+            // Remember the host that worked so a bare `droboctl status` succeeds next time.
+            UserDefaults.standard.set(host, forKey: "drobo.savedHostAddress")
         }
 
         if asJSON {
@@ -170,6 +379,27 @@ Task {
         print("\niSCSI Volumes:")
         for vol in snap.volumes {
             print("  LUN \(vol.lunID) (ID \(vol.uniqueID)): \(DroboFormat.exactTerabytes(vol.maxCapacityBytes)) max")
+        }
+
+        if let info = snap.systemInfo {
+            let up = info.uptimeSeconds
+            print("\nSystem (0x33 ESASystemInfo):")
+            print("  Uptime:     \(up / 86400)d \(up % 86400 / 3600)h \(up % 3600 / 60)m \(up % 60)s")
+            print("  counter2:   \(info.counter2)")
+            print("  counter3:   \(info.counter3)")
+        }
+        if let perf = snap.systemPerformance {
+            print("\nSystem (0x34 ESASystemPerformance):")
+            print("  metricCount: \(perf.metricCount)   extendedValue: \(perf.extendedValue)")
+            if let a = perf.leadingUInt64 { print("  metricBlob[0]: \(a)") }
+            if let b = perf.trailingUInt64 { print("  metricBlob[1]: \(b)") }
+        }
+        if let page = snap.eventLog {
+            print("\nEvent Log (0x80 ESAEventMessages): \(page.entries.count) entr\(page.entries.count == 1 ? "y" : "ies") (messageIndex \(page.messageIndex))")
+            for e in page.entries {
+                let state = e.state.map { " state=0x" + String(format: "%02x", $0) } ?? ""
+                print(String(format: "  type=0x%02x  eventID=0x%08x%@  (record %d bytes)", e.type, e.eventID, state, e.byteSize))
+            }
         }
     } catch {
         fputs("droboctl error: \(error.localizedDescription)\n", stderr)

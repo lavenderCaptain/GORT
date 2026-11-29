@@ -33,7 +33,9 @@ struct MenuHelperPopoverView: View {
                     VStack(alignment: .leading, spacing: 1) {
                         Text(snap.settings.name)
                             .font(.headline)
-                        Text("Drobo B810i  •  \(snap.status.overallLED.rawValue)")
+                        Text(store.isSimulated
+                             ? "Simulated B810i (Demo)  •  \(snap.status.overallLED.rawValue)"
+                             : "Drobo B810i  •  \(snap.status.overallLED.rawValue)")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -99,11 +101,25 @@ struct MenuHelperPopoverView: View {
                         }
                     }
                 }
-            } else {
+            } else if store.isDiscovering {
                 HStack {
                     ProgressView().controlSize(.small)
-                    Text("Checking Drobo B810i…")
+                    Text("Searching for a B810i…")
                         .font(.subheadline)
+                }
+                .padding(.vertical, 12)
+            } else {
+                HStack {
+                    Image(systemName: "externaldrive.badge.questionmark")
+                        .foregroundStyle(.secondary)
+                    Text("No B810i connected")
+                        .font(.subheadline)
+                    Spacer()
+                    Button("Retry") {
+                        Task { await store.discoverAndConnect() }
+                    }
+                    .buttonStyle(.borderless)
+                    .font(.caption)
                 }
                 .padding(.vertical, 12)
             }
@@ -140,7 +156,9 @@ struct MenuHelperPopoverView: View {
         .padding(16)
         .frame(width: 310)
         .task {
-            if store.snapshot == nil {
+            if store.mode == .unconnected && store.snapshot == nil {
+                await store.discoverAndConnect()
+            } else if store.snapshot == nil {
                 store.startAutoPolling(intervalSeconds: 15)
             }
         }

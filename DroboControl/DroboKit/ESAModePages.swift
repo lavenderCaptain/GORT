@@ -333,6 +333,119 @@ public struct ESADriveBay: Identifiable, Equatable, Sendable {
     }
 }
 
+/// 0x33 ESASystemInfo (parse @ 0x10009c07e): three BE32 counters at offsets 8/12/16.
+/// The firmware's `print()` is a stub in DDService64d, so field identities beyond
+/// "three 32-bit big-endian values" are pinned by live captures (see
+/// LiveFirmwareConformanceTests) rather than by the decompiled print path.
+public struct ESASystemInfoPage: Equatable, Sendable {
+    /// [8..11] BE32 — system uptime in seconds (B810i live capture).
+    public let uptimeSeconds: UInt32
+    /// [12..15] BE32 — second counter (identity pinned by live capture).
+    public let counter2: UInt32
+    /// [16..19] BE32 — third counter (identity pinned by live capture).
+    public let counter3: UInt32
+
+    public init(uptimeSeconds: UInt32, counter2: UInt32, counter3: UInt32) {
+        self.uptimeSeconds = uptimeSeconds
+        self.counter2 = counter2
+        self.counter3 = counter3
+    }
+}
+
+/// 0x34 ESASystemPerformance (parse @ 0x10009c182).
+///
+/// Wire layout pinned by the decompiled parse:
+///   [0..1]   0x7a / 0x34
+///   [6..7]   BE16 metric count — when > 1 the extended value below is populated
+///   [8..23]  16-byte metric payload blob
+///   [0x18..0x1b] BE32 extended value (only meaningful when the count is > 1)
+///
+/// The firmware's `generate()` is a stub (returns DRIError 3), so this page is
+/// device-served, read-only; the client only parses.
+public struct ESASystemPerformancePage: Equatable, Sendable {
+    public let metricCount: UInt16
+    /// The raw 16-byte metric payload at [8..23].
+    public let rawMetrics: [UInt8]
+    /// BE32 at [0x18..0x1b]; zero when `metricCount <= 1`.
+    public let extendedValue: UInt32
+
+    public init(metricCount: UInt16, rawMetrics: [UInt8], extendedValue: UInt32) {
+        self.metricCount = metricCount
+        self.rawMetrics = rawMetrics
+        self.extendedValue = extendedValue
+    }
+
+    /// First 8 bytes of the metric blob as a BE64 — most Drobo counters lead with
+    /// a 64-bit value (e.g. total bytes transferred / IO count).
+    public var leadingUInt64: UInt64? {
+        rawMetrics.count >= 8 ? rawMetrics.prefix(8).reduce(UInt64(0)) { ($0 << 8) | UInt64($1) } : nil
+    }
+
+    /// Second 8 bytes of the metric blob as a BE64.
+    public var trailingUInt64: UInt64? {
+        rawMetrics.count >= 16 ? rawMetrics.suffix(8).reduce(UInt64(0)) { ($0 << 8) | UInt64($1) } : nil
+    }
+}
+
+/// One record inside a 0x80 ESAEventMessages page.
+///
+/// Record layout (ESAEventMessage::generate @ 0x1000a0bfe, ESAStateChange @ 0x1000a0cf2):
+///   [0]   record size - 1 (6 for a StateChange record, i.e. 7 bytes total)
+///   [1]   record type — 0x01 = StateChange (the only type the DDService64d parser accepts)
+///   [2..5] BE32 event/message ID
+///   [6]   state-change byte (StateChange records only)
+public struct ESAEventLogEntry: Identifiable, Equatable, Sendable {
+    /// Position in the page (0-based), used as a stable identity.
+    public let index: Int
+    /// record[0] = size - 1 as served on the wire.
+    public let recordSizeMinusOne: UInt8
+    /// record[1]; `0x01` for a StateChange record.
+    public let type: UInt8
+    /// record[2..5] BE32 event/message ID.
+    public let eventID: UInt32
+    /// record[6] — present only on StateChange records (type 0x01, size >= 7).
+    public let state: UInt8?
+
+    public init(index: Int, recordSizeMinusOne: UInt8, type: UInt8, eventID: UInt32, state: UInt8?) {
+        self.index = index
+        self.recordSizeMinusOne = recordSizeMinusOne
+        self.type = type
+        self.eventID = eventID
+        self.state = state
+    }
+
+    public var id: Int { index }
+
+    /// Byte size of this record as served on the wire.
+    public var byteSize: Int { Int(recordSizeMinusOne) + 1 }
+
+    public var isStateChange: Bool { type == 0x01 }
+}
+
+/// 0x80 ESAEventMessages page (parse @ 0x1000a0ea2, generate @ 0x1000a1020).
+///
+///   [0..1]   0x7a / 0x80
+///   [2..3]   BE16 = total page size - 4 (the parser adds 4 back to get the record area end)
+///   [4..5]   BE16 message index/sequence field
+///   [6..]    concatenated event records
+public struct ESAEventLogPage: Equatable, Sendable {
+    public let messageIndex: UInt16
+    /// Declared total page size from the [2..3] length field (+ 4).
+    public let declaredPageBytes: UInt16
+    public let entries: [ESAEventLogEntry]
+
+    public init(messageIndex: UInt16, declaredPageBytes: UInt16, entries: [ESAEventLogEntry]) {
+        self.messageIndex = messageIndex
+        self.declaredPageBytes = declaredPageBytes
+        self.entries = entries
+    }
+
+    /// Entries of type 0x01 (StateChange) — the only kind DDService64d accepts.
+    public var stateChanges: [ESAEventLogEntry] {
+        entries.filter { $0.isStateChange }
+    }
+}
+
 public struct ESASystemSettingsPage: Equatable, Sendable {
     public let deviceTimestamp: UInt32
     public let gmtOffsetMinutes: Int16
@@ -815,6 +928,128 @@ public enum ESAModePageCodec {
             }
             return bays
         }
+    }
+
+    // MARK: 0x33 ESASystemInfo (parse @ 0x10009c07e; calculateModePageSize @ 0x10009c164 = 0x18)
+    //
+    // The DDService64d parse checks its *buffer* size against 0x18, but the B810i firmware
+    // serves the page at exactly getMaximumModePageSize (0x14, live capture 192.168.2.3/.4):
+    //   7a 33 | 00 10 | 14 00 01 00 | 00 00 e7 c3 | 00 00 00 23 | 00 00 00 00
+    // i.e. a 20-byte page: [4..5]=BE16 total size (0x14), [6]=0x01, three BE32 counters
+    // at 8/12/16 (uptime ≈ 59,331 s on capture; counter2 = 35 on both live units).
+
+    public static func parseSystemInfo(_ raw: Data) throws -> ESASystemInfoPage {
+        let page = extractModePageSlice(raw)
+        return try page.withUnsafeBytes { rawBuf in
+            let b = rawBuf.bindMemory(to: UInt8.self)
+            // B810i firmware serves 0x14 bytes; accept the full data extent.
+            try validateHeader(b, expectedSubPage: 0x33, minLength: 0x14, context: "ESASystemInfo")
+            return ESASystemInfoPage(
+                uptimeSeconds: Wire.be32(b, 8),
+                counter2: Wire.be32(b, 0x0c),
+                counter3: Wire.be32(b, 0x10)
+            )
+        }
+    }
+
+    // MARK: 0x34 ESASystemPerformance (parse @ 0x10009c182; calculateModePageSize @ 0x10009c25c = 0x20)
+    //
+    // B810i firmware serves the page at exactly getMaximumModePageSize (0x1c, live capture):
+    //   7a 34 | 00 18 | 1c 00 02 00 | 00 00 00 7f 00 00 00 00 00 00 00 07 23 | 00 00 00 05
+    // [4]=0x1c total size, [6]=0x02 (two 64-bit metrics in the blob), [8..23] = two BE64
+    // metrics, [0x18..0x1b] = BE32 extended value (gated by [6] > 1 in the decompiled parse).
+
+    public static func parseSystemPerformance(_ raw: Data) throws -> ESASystemPerformancePage {
+        let page = extractModePageSlice(raw)
+        return try page.withUnsafeBytes { rawBuf in
+            let b = rawBuf.bindMemory(to: UInt8.self)
+            // B810i firmware serves 0x1c bytes; accept the full data extent.
+            try validateHeader(b, expectedSubPage: 0x34, minLength: 0x1c, context: "ESASystemPerformance")
+            let metricCount = Wire.be16(b, 6)
+            // Firmware: if (count > 1) copy the BE32 at 0x18, else leave zero.
+            let extendedValue = (metricCount > 1 && b.count >= 0x1c) ? Wire.be32(b, 0x18) : 0
+            let blob = Array(b[8..<min(24, b.count)])
+            return ESASystemPerformancePage(
+                metricCount: metricCount,
+                rawMetrics: blob,
+                extendedValue: extendedValue
+            )
+        }
+    }
+
+    // MARK: 0x80 ESAEventMessages (parse @ 0x1000a0ea2, generate @ 0x1000a1020)
+
+    public static func parseEventLog(_ raw: Data) throws -> ESAEventLogPage {
+        let page = extractModePageSlice(raw)
+        return try page.withUnsafeBytes { rawBuf in
+            let b = rawBuf.bindMemory(to: UInt8.self)
+            // Firmware check: param_3 < 6 → DRIError 0xd.
+            guard b.count >= 6 else {
+                throw ESAError.truncatedData(expected: 6, actual: b.count, context: "ESAEventMessages")
+            }
+            guard (b[0] & 0x3F) == 0x3A && b[1] == 0x80 else {
+                throw ESAError.invalidHeader(pageCode: b[0], subPage: b[1], expectedSubPage: 0x80)
+            }
+            let declaredTotal = UInt16(Wire.be16(b, 2) &+ 4)
+            let messageIndex = Wire.be16(b, 4)
+
+            var entries: [ESAEventLogEntry] = []
+            if b.count > 6 {
+                // Firmware loop: offset starts at 6, advances by (record[0] + 1), and stops
+                // when the offset reaches min(declaredTotal, param_3). Records with type !=
+                // 0x01 are skipped by the DDService64d parser; we keep them for visibility.
+                let upper = min(declaredTotal, UInt16(b.count))
+                var offset = 6
+                while UInt16(offset) < upper {
+                    let size = Int(b[offset]) &+ 1
+                    guard size > 0, offset + size <= b.count else { break }
+                    let recordType = b[offset + 1]
+                    let entryIndex = entries.count
+                    let eventID: UInt32 = size >= 6 ? Wire.be32(b, offset + 2) : 0
+                    let state: UInt8? = (recordType == 0x01 && size >= 7) ? b[offset + 6] : nil
+                    entries.append(ESAEventLogEntry(
+                        index: entryIndex,
+                        recordSizeMinusOne: b[offset],
+                        type: recordType,
+                        eventID: eventID,
+                        state: state
+                    ))
+                    offset += size
+                }
+            }
+            return ESAEventLogPage(
+                messageIndex: messageIndex,
+                declaredPageBytes: declaredTotal,
+                entries: entries
+            )
+        }
+    }
+
+    /// Byte-exact generator for the 0x80 ESAEventMessages page, mirroring
+    /// ESAEventMessages::generate @ 0x1000a1020 + ESAStateChange::generate @ 0x1000a0cf2:
+    /// zeroed page, [0]=0x7a, [1]=0x80, [2..3]=BE16(total-4), [4..5]=messageIndex,
+    /// then 7-byte StateChange records [6, 0x01, BE32 eventID, state].
+    public static func generateEventLog(entries: [ESAEventLogEntry], messageIndex: UInt16 = 0) -> Data {
+        var out: [UInt8] = [0x7a, 0x80]
+        // Reserve the two length bytes; patch after the records are laid out.
+        out.append(contentsOf: [0x00, 0x00])
+        out.append(contentsOf: [UInt8(messageIndex >> 8), UInt8(messageIndex & 0xFF)])
+        for entry in entries {
+            out.append(6)                            // size - 1
+            out.append(0x01)                         // StateChange
+            let id = entry.eventID
+            out.append(contentsOf: [
+                UInt8((id >> 24) & 0xFF),
+                UInt8((id >> 16) & 0xFF),
+                UInt8((id >> 8) & 0xFF),
+                UInt8(id & 0xFF)
+            ])
+            out.append(entry.state ?? 0)
+        }
+        let totalMinus4 = out.count - 4
+        out[2] = UInt8((totalMinus4 >> 8) & 0xFF)
+        out[3] = UInt8(totalMinus4 & 0xFF)
+        return Data(out)
     }
 
     // MARK: 0x04 / 0x07 ESALUNInfo & ESALUNInfo2 (parse @ 0x10009df6e / 0x10009e11c)

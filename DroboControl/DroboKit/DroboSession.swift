@@ -28,6 +28,9 @@ public struct DroboSnapshot: Equatable, Sendable {
     public var volumes: [ESALUNVolume]
     public var networkInterfaces: [ESANetworkInterfaceInfo]
     public var ledDimLevel: UInt16 // 1 (dimmest) .. 10 (brightest)
+    public var systemInfo: ESASystemInfoPage?
+    public var systemPerformance: ESASystemPerformancePage?
+    public var eventLog: ESAEventLogPage?
     public var fetchedAt: Date
 
     public init(
@@ -46,6 +49,9 @@ public struct DroboSnapshot: Equatable, Sendable {
         volumes: [ESALUNVolume],
         networkInterfaces: [ESANetworkInterfaceInfo],
         ledDimLevel: UInt16 = 7,
+        systemInfo: ESASystemInfoPage? = nil,
+        systemPerformance: ESASystemPerformancePage? = nil,
+        eventLog: ESAEventLogPage? = nil,
         fetchedAt: Date = Date()
     ) {
         self.host = host
@@ -63,6 +69,9 @@ public struct DroboSnapshot: Equatable, Sendable {
         self.volumes = volumes
         self.networkInterfaces = networkInterfaces
         self.ledDimLevel = ledDimLevel
+        self.systemInfo = systemInfo
+        self.systemPerformance = systemPerformance
+        self.eventLog = eventLog
         self.fetchedAt = fetchedAt
     }
 
@@ -102,8 +111,16 @@ public actor DroboClient {
     /// Enable it for firmware generations that do implement the page.
     public var fetchSingleInitiatorOverlay: Bool = false
 
-    public init(transport: any DroboTransport) {
+    /// B810i firmware (observed 2.0.1) hangs with no response on the 0x80 ESAEventMessages
+    /// mode page — verified live on 192.168.2.3/.4 (5 s read timeout, same behaviour as the
+    /// unimplemented 0x07 / 0x0b pages). A 10 s polling cycle would stall half a cycle on it,
+    /// so the fetch is OFF by default. The device event history is still reachable via the
+    /// 0x22 `userEventLog` sysop path. Enable for firmware generations that serve the page.
+    public var fetchEventLogPage: Bool = false
+
+    public init(transport: any DroboTransport, fetchEventLogPage: Bool = false) {
         self.transport = transport
+        self.fetchEventLogPage = fetchEventLogPage
     }
 
     private func nextSequence() -> UInt8 {
@@ -198,6 +215,22 @@ public actor DroboClient {
 
         let dim = (try? await getDimLevel()) ?? 7
 
+        // Extended telemetry pages (B810i generation): 0x33 ESASystemInfo (served 0x14),
+        // 0x34 ESASystemPerformance (served 0x1c) — best-effort, polling must never
+        // hard-fail on them. The 0x80 ESAEventMessages page hangs B810i firmware
+        // (2.0.1, live-verified), so it is gated behind `fetchEventLogPage`.
+        let sysInfo = (try? await modeSense(subPage: .systemInfo, payloadSize: 0x14))
+            .flatMap { try? ESAModePageCodec.parseSystemInfo($0) }
+        let perf = (try? await modeSense(subPage: .systemPerformance, payloadSize: 0x1c))
+            .flatMap { try? ESAModePageCodec.parseSystemPerformance($0) }
+        let events: ESAEventLogPage?
+        if fetchEventLogPage {
+            events = (try? await modeSense(subPage: .eventLogOrSerial, payloadSize: 0x1000))
+                .flatMap { try? ESAModePageCodec.parseEventLog($0) }
+        } else {
+            events = nil
+        }
+
         return DroboSnapshot(
             host: await transport.hostDescription,
             serialNumber: serial,
@@ -212,7 +245,10 @@ public actor DroboClient {
             bays: bays,
             volumes: volumes,
             networkInterfaces: netIfs,
-            ledDimLevel: dim
+            ledDimLevel: dim,
+            systemInfo: sysInfo,
+            systemPerformance: perf,
+            eventLog: events
         )
     }
 
@@ -400,9 +436,13 @@ func gortTrace(_ msg: String) {
 /// timeout watchdog. Kept file-scoped so the closures can share it without capturing the
 /// continuation inside a nested class (which Swift disallows).
 final class OnceFlag: @unchecked Sendable {
+    private let lock = NSLock()
     private var done = false
     /// Returns `true` to the first caller only; `false` to every later caller.
+    /// Safe to race from network-queue and watchdog dispatch threads.
     func claim() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
         if done { return false }
         done = true
         return true
@@ -434,31 +474,46 @@ public actor GortTCPTransport: DroboTransport {
         gortTrace(msg)
     }
 
+    /// Bounded connect: `NWConnection` can sit in `.waiting` for tens of seconds
+    /// against a non-routable IP, so a watchdog cancels the connection and fails
+    /// the probe after `timeout` seconds (default 4 s — enough for a same-subnet
+    /// B810i, short enough to keep launch discovery snappy).
     public func connect() async throws {
+        try await connect(timeout: 4.0)
+    }
+
+    public func connect(timeout: TimeInterval) async throws {
         guard let nwPort = NWEndpoint.Port(rawValue: port) else {
             throw ESAError.networkError("Invalid TCP port \(port)")
         }
         let conn = NWConnection(host: NWEndpoint.Host(host), port: nwPort, using: .tcp)
         self.connection = conn
-        trace("connect: started NWConnection to \(host):\(port)")
+        let hostStr = host
+        let portStr = port
+        trace("connect: started NWConnection to \(hostStr):\(portStr)")
 
         try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
-            final class ResumeGate: @unchecked Sendable {
-                var resumed = false
+            let gate = OnceFlag()
+            let watchdog = DispatchWorkItem {
+                if gate.claim() {
+                    conn.cancel()
+                    cont.resume(throwing: ESAError.networkError("Connection to \(hostStr):\(portStr) timed out after \(Int(timeout))s"))
+                }
             }
-            let gate = ResumeGate()
+            DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + timeout, execute: watchdog)
             conn.stateUpdateHandler = { state in
-                guard !gate.resumed else { return }
                 gortTrace("state: \(state)")
+                // Non-terminal transitions (preparing/waiting) must NOT consume
+                // the once-flag — only terminal states resume the continuation.
                 switch state {
-                case .ready:
-                    gate.resumed = true
+                case .ready where gate.claim():
+                    watchdog.cancel()
                     cont.resume()
-                case let .failed(err):
-                    gate.resumed = true
+                case let .failed(err) where gate.claim():
+                    watchdog.cancel()
                     cont.resume(throwing: ESAError.networkError(err.localizedDescription))
-                case .cancelled:
-                    gate.resumed = true
+                case .cancelled where gate.claim():
+                    watchdog.cancel()
                     cont.resume(throwing: ESAError.networkError("Connection cancelled"))
                 default:
                     break
@@ -925,6 +980,45 @@ public actor SimulatedB810iTransport: DroboTransport {
             let p2 = Array("Port 2 (iSCSI Data)".utf8)
             b.replaceSubrange((0x58 + 0x20)..<(0x58 + 0x20 + p2.count), with: p2)
             return b
+
+        case .systemInfo:
+            // 0x33 ESASystemInfo (parse @ 0x10009c07e): three BE32 counters at 8/12/16.
+            var b = [UInt8](repeating: 0, count: 0x18)
+            b[0] = 0x7a; b[1] = 0x33; Wire.putBE16(&b, 2, 0x14)
+            Wire.putBE32(&b, 8, 1_209_600)       // uptime: 14 days
+            Wire.putBE32(&b, 0x0c, 4_521_003)    // cumulative IO counter
+            Wire.putBE32(&b, 0x10, 3)            // relayout count since install
+            return b
+
+        case .systemPerformance:
+            // 0x34 ESASystemPerformance (parse @ 0x10009c182): count at [6..7],
+            // 16-byte metric blob at [8..23], BE32 extended value at 0x18.
+            var b = [UInt8](repeating: 0, count: 0x20)
+            b[0] = 0x7a; b[1] = 0x34; Wire.putBE16(&b, 2, 0x18)
+            Wire.putBE16(&b, 6, 2)
+            let bytesMoved: UInt64 = 58_000_000_000_000
+            Wire.putBE64(&b, 8, bytesMoved)
+            Wire.putBE64(&b, 0x10, 9_871_552)
+            Wire.putBE32(&b, 0x18, 42)
+            return b
+
+        case .eventLogOrSerial:
+            // 0x80 ESAEventMessages — StateChange records, byte-exact per the
+            // generate path (generate @ 0x1000a1020 / ESAStateChange @ 0x1000a0cf2).
+            let entries: [ESAEventLogEntry] = {
+                var e = [
+                    ESAEventLogEntry(index: 0, recordSizeMinusOne: 6, type: 0x01, eventID: 0x0000_000A, state: 0x01),
+                    ESAEventLogEntry(index: 1, recordSizeMinusOne: 6, type: 0x01, eventID: 0x0000_0011, state: 0x03)
+                ]
+                if scenario == .rebuilding {
+                    e.append(ESAEventLogEntry(index: 2, recordSizeMinusOne: 6, type: 0x01, eventID: 0x0000_0014, state: 0x05))
+                }
+                if scenario == .driveFailedCritical {
+                    e.append(ESAEventLogEntry(index: 3, recordSizeMinusOne: 6, type: 0x01, eventID: 0x0000_001F, state: 0x07))
+                }
+                return e
+            }()
+            return Array(ESAModePageCodec.generateEventLog(entries: entries, messageIndex: 1))
 
         default:
             var empty = [UInt8](repeating: 0, count: 8)

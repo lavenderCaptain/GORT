@@ -216,7 +216,14 @@ public enum DroboDiscovery {
             let n = recvfrom(fd, &buf, buf.count, 0,
                              withUnsafeMutablePointer(to: &recvAddr) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { $0 } },
                              &addrLen)
-            guard n > 0 else { break } // per-recv timeout or error
+            guard n > 0 else {
+                // Per-recv timeout (EAGAIN/EWOULDBLOCK) is expected while waiting for a
+                // responder — keep listening until the deadline rather than bailing on the
+                // first quiet window. Other errors (e.g. closed fd) are fatal: break.
+                let e = errno
+                if e != EAGAIN && e != EWOULDBLOCK && e != EINTR { break }
+                continue
+            }
             let v = UInt32(bigEndian: recvAddr.sin_addr.s_addr)
             let src = "\(v >> 24 & 0xff).\(v >> 16 & 0xff).\(v >> 8 & 0xff).\(v & 0xff)"
             if seen.insert(src).inserted {
@@ -244,6 +251,7 @@ public enum DroboDiscovery {
 @Observable
 public final class DroboMonitorStore {
     public enum ConnectionMode: Equatable, Sendable {
+        case unconnected
         case simulated(SimulatedB810iTransport.Scenario)
         case liveHost(host: String, port: UInt16)
     }
@@ -258,10 +266,20 @@ public final class DroboMonitorStore {
     // UDP 5002 network scan state
     public private(set) var discovered: [DroboDiscovery.DiscoveryHit] = []
     public private(set) var isScanning: Bool = false
+    public private(set) var isDiscovering: Bool = false
     public private(set) var lastScanAt: Date?
     public var savedHostAddress: String {
         didSet {
             UserDefaults.standard.set(savedHostAddress, forKey: "drobo.savedHostAddress")
+        }
+    }
+
+    /// Demo Mode (opt-in): when ON, the B810i simulator and its health-scenario
+    /// picker are available in the GUI. OFF is the default — on launch the app
+    /// probes real hardware first and never pre-loads simulated data.
+    public var demoModeEnabled: Bool {
+        didSet {
+            UserDefaults.standard.set(demoModeEnabled, forKey: "drobo.demoModeEnabled")
         }
     }
 
@@ -278,10 +296,18 @@ public final class DroboMonitorStore {
     private var pollLoopTask: Task<Void, Never>?
     private var previousSeverity: DroboHealthSeverity = .healthy
 
-    public init(initialMode: ConnectionMode = .simulated(.healthy), preloadedSnapshot: DroboSnapshot? = nil) {
+    /// Event-log entry IDs already surfaced into the activity log, so repeated
+    /// refreshes of a long-lived 0x80 page don't re-log the same entries.
+    private var seenEventIDs: Set<UInt32> = []
+
+    /// Real-hardware-first default: launch unconnected with no pre-loaded data,
+    /// Read-Only Safe Mode locked, and Demo Mode off (unless the user enabled it
+    /// in a previous session).
+    public init(initialMode: ConnectionMode = .unconnected, preloadedSnapshot: DroboSnapshot? = nil) {
         self.mode = initialMode
         self.snapshot = preloadedSnapshot
-        self.savedHostAddress = UserDefaults.standard.string(forKey: "drobo.savedHostAddress") ?? "192.168.10.42"
+        self.savedHostAddress = UserDefaults.standard.string(forKey: "drobo.savedHostAddress") ?? ""
+        self.demoModeEnabled = UserDefaults.standard.bool(forKey: "drobo.demoModeEnabled")
         configureTransport(for: initialMode)
     }
 
@@ -290,12 +316,39 @@ public final class DroboMonitorStore {
         return false
     }
 
+    public var isConnected: Bool {
+        mode != .unconnected
+    }
+
     public var currentScenario: SimulatedB810iTransport.Scenario {
         if case let .simulated(sc) = mode { return sc }
         return .healthy
     }
 
+    /// Toggles the opt-in Demo Mode. Turning it off while a simulated device is
+    /// active drops back to the unconnected (real-hardware) state.
+    public func setDemoMode(_ enabled: Bool) async {
+        guard demoModeEnabled != enabled else { return }
+        demoModeEnabled = enabled
+        if enabled {
+            log("Demo Mode enabled — simulated B810i scenarios are now available.", severity: .healthy)
+        } else {
+            log("Demo Mode disabled — simulated B810i scenarios hidden.", severity: .healthy)
+            if isSimulated {
+                await disconnectCurrent()
+                mode = .unconnected
+                configureTransport(for: .unconnected)
+            }
+        }
+    }
+
+    /// Switches to a simulated B810i health scenario. Only available while
+    /// Demo Mode is enabled — this is what keeps the demo opt-in.
     public func switchToSimulation(_ scenario: SimulatedB810iTransport.Scenario) async {
+        guard demoModeEnabled else {
+            log("Demo Mode is disabled — enable it to use simulator scenarios.", severity: .warning)
+            return
+        }
         await disconnectCurrent()
         mode = .simulated(scenario)
         configureTransport(for: mode)
@@ -306,13 +359,69 @@ public final class DroboMonitorStore {
     public func connectToLiveHost(_ host: String, port: UInt16 = GortProtocol.managementPort) async {
         let trimmed = host.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        savedHostAddress = trimmed
         await disconnectCurrent()
         isReadOnlyLocked = true // Always re-engage Read-Only Safe Mode on live connection
         mode = .liveHost(host: trimmed, port: port)
         configureTransport(for: mode)
         log("Connecting to live B810i at \(trimmed):\(port) (Read-Only Safe Mode ON)", severity: .healthy)
         await refreshNow()
+        if snapshot != nil {
+            if savedHostAddress != trimmed { savedHostAddress = trimmed }
+            startAutoPolling(intervalSeconds: 10)
+        }
+    }
+
+    /// Launch-time hardware discovery: probes the last saved host first, then
+    /// falls back to a UDP 5002 broadcast scan, and connects (always Read-Only
+    /// Safe Mode) to the first B810i that answers on TCP 5001. Never touches
+    /// the simulator — that stays hidden behind Demo Mode.
+    public func discoverAndConnect(scanTimeout: TimeInterval = 2.0) async {
+        guard !isDiscovering else { return }
+        isDiscovering = true
+        defer { isDiscovering = false }
+        lastError = nil
+        log("Searching for a Drobo B810i on the network…", severity: .healthy)
+
+        var candidates: [String] = []
+        let saved = savedHostAddress.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !saved.isEmpty { candidates.append(saved) }
+
+        let hits = await Task.detached(priority: .userInitiated) {
+            DroboDiscovery.scan(timeout: scanTimeout)
+        }.value
+        discovered = hits
+        lastScanAt = Date()
+        if hits.isEmpty {
+            log("UDP 5002 scan: no B810i responders", severity: .warning)
+        } else {
+            log("UDP 5002 scan found \(hits.count) responder(s): \(hits.map { $0.sourceAddress }.joined(separator: ", "))", severity: .healthy)
+        }
+        for hit in hits where !candidates.contains(hit.sourceAddress) {
+            candidates.append(hit.sourceAddress)
+        }
+        candidates = Array(candidates.prefix(3))
+
+        var lastProbeError = "no candidates"
+        for candidate in candidates {
+            await connectToLiveHost(candidate)
+            if let snap = snapshot {
+                log("Connected to \(snap.settings.name) at \(candidate):\(snap.host) (Read-Only Safe Mode ON)", severity: .healthy)
+                return
+            }
+            lastProbeError = lastError ?? "probe of \(candidate) failed"
+            log(lastProbeError, severity: .warning)
+        }
+
+        // Nothing reachable: settle back to the unconnected (real-hardware) state.
+        await disconnectCurrent()
+        mode = .unconnected
+        configureTransport(for: .unconnected)
+        if candidates.isEmpty {
+            lastError = "No Drobo B810i found. Enter its management IP under “Connect to B810i…”, or run `droboctl discover`."
+        } else {
+            lastError = "No reachable Drobo B810i — tried \(candidates.joined(separator: ", ")) (last error: \(lastProbeError))."
+        }
+        log(lastError ?? "Drobo B810i not found", severity: .warning)
     }
 
     /// Broadcasts the DRINETTM UDP 5002 discovery probe and records any responders.
@@ -383,6 +492,8 @@ public final class DroboMonitorStore {
             lastError = nil
             previousSeverity = next.status.severity
 
+            surfaceNewEventLogEntries(in: next)
+
             if next.status.severity > oldSeverity && next.status.severity >= .rebuilding {
                 log(next.status.summaryMessage, severity: next.status.severity)
                 await postSystemAlertIfNeeded(snapshot: next)
@@ -392,6 +503,21 @@ public final class DroboMonitorStore {
         } catch {
             lastError = error.localizedDescription
             log(error.localizedDescription, severity: .warning)
+        }
+    }
+
+    /// Surfaces newly-observed 0x80 event-log entries into the local activity log.
+    /// No-ops when the snapshot carries no event log (B810i 2.0.1 firmware hangs the
+    /// page, so `fetchEventLogPage` stays OFF there and `snapshot.eventLog` is nil).
+    private func surfaceNewEventLogEntries(in next: DroboSnapshot) {
+        guard let page = next.eventLog else { return }
+        let unseen = page.entries.filter { !seenEventIDs.contains($0.eventID) }
+        guard !unseen.isEmpty else { return }
+        seenEventIDs.formUnion(unseen.map(\.eventID))
+        for entry in unseen {
+            let state = entry.state.map { String(format: " state=0x%02x", $0) } ?? ""
+            log("Device event log: type=0x\(String(format: "%02x", entry.type)) eventID=0x\(String(format: "%08x", entry.eventID))\(state)",
+                severity: .healthy)
         }
     }
 
@@ -490,12 +616,18 @@ public final class DroboMonitorStore {
     // MARK: Private Helpers
 
     private func configureTransport(for mode: ConnectionMode) {
+        seenEventIDs.removeAll()
         switch mode {
+        case .unconnected:
+            self.simTransport = nil
+            self.liveTransport = nil
+            self.client = nil
         case let .simulated(scenario):
             let sim = SimulatedB810iTransport(scenario: scenario, readOnlyLocked: isReadOnlyLocked)
             self.simTransport = sim
             self.liveTransport = nil
-            self.client = DroboClient(transport: sim)
+            // The simulator fully implements 0x80 (no firmware hang risk) — exercise it.
+            self.client = DroboClient(transport: sim, fetchEventLogPage: true)
         case let .liveHost(host, port):
             let live = GortTCPTransport(host: host, port: port, readOnlyLocked: isReadOnlyLocked)
             self.liveTransport = live

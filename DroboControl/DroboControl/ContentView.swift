@@ -2,8 +2,9 @@
 //  ContentView.swift
 //  DroboControl
 //
-//  Main NavigationSplitView shell with Read-Only Safe Mode lock control,
-//  Simulator scenario picker vs Live B810i connection sheet, and Previews.
+//  Main NavigationSplitView shell: real-hardware-first (UDP 5002 discovery +
+//  TCP 5001 read-only probe on launch), opt-in Demo Mode toggle for the
+//  simulator scenario picker, Read-Only Safe Mode lock, connection sheet, Previews.
 //
 
 import SwiftUI
@@ -31,13 +32,17 @@ struct ContentView: View {
 
                 Section("Connection Source") {
                     if store.isSimulated {
-                        Label("Simulator Active", systemImage: "cpu")
-                            .foregroundStyle(.secondary)
+                        Label("Simulator (Demo)", systemImage: "cpu")
+                            .foregroundStyle(.orange)
                             .font(.caption)
-                    } else {
+                    } else if store.isConnected {
                         Label(store.savedHostAddress, systemImage: "bolt.horizontal.circle.fill")
                             .foregroundStyle(.green)
                             .font(.caption.monospaced())
+                    } else {
+                        Label("Not Connected", systemImage: "externaldrive.badge.questionmark")
+                            .foregroundStyle(.secondary)
+                            .font(.caption)
                     }
                     Button {
                         hostInput = store.savedHostAddress
@@ -67,6 +72,16 @@ struct ContentView: View {
                         }
                     }
                 }
+
+                Section("Demo Mode") {
+                    Toggle(isOn: Binding(
+                        get: { store.demoModeEnabled },
+                        set: { newValue in Task { await store.setDemoMode(newValue) } }
+                    )) {
+                        Label("Simulated B810i", systemImage: "sparkles.tv")
+                    }
+                    .help("Opt-in demo: simulated B810i health scenarios. Off by default — the app probes real hardware first and never pre-loads demo data.")
+                }
             }
             .navigationSplitViewColumnWidth(min: 210, ideal: 230)
         } detail: {
@@ -82,17 +97,43 @@ struct ContentView: View {
                     case .activity:
                         ActivityLogView(store: store)
                     }
+                } else if store.isDiscovering {
+                    ContentUnavailableView {
+                        Label("Searching for a Drobo B810i", systemImage: "magnifyingglass")
+                    } description: {
+                        Text("Probing the last connected host, then broadcasting a UDP 5002 discovery probe…")
+                    } actions: {
+                        Button("Enter Host Manually…") {
+                            hostInput = store.savedHostAddress
+                            showingConnectSheet = true
+                        }
+                    }
                 } else if let err = store.lastError {
                     ContentUnavailableView {
-                        Label("Unable to Reach Drobo B810i", systemImage: "wifi.exclamationmark")
+                        Label("No Drobo B810i Connected", systemImage: "externaldrive.badge.questionmark")
                     } description: {
                         Text(err)
                     } actions: {
-                        Button("Retry Read-Only Probe") {
-                            Task { await store.refreshNow() }
+                        Button("Retry Discovery") {
+                            Task { await store.discoverAndConnect() }
                         }
-                        Button("Switch to B810i Simulator") {
-                            Task { await store.switchToSimulation(.healthy) }
+                        .buttonStyle(.borderedProminent)
+                        Button("Connect to B810i…") {
+                            hostInput = store.savedHostAddress
+                            showingConnectSheet = true
+                        }
+                        if store.demoModeEnabled {
+                            Button("Open Demo (Healthy Scenario)") {
+                                Task { await store.switchToSimulation(.healthy) }
+                            }
+                        } else {
+                            Button("Enable Demo Mode…") {
+                                Task {
+                                    await store.setDemoMode(true)
+                                    await store.switchToSimulation(.healthy)
+                                }
+                            }
+                            .help("Opt-in simulator — shows a simulated B810i in a healthy state. Writes stay blocked unless Safe Mode is unlocked.")
                         }
                     }
                 } else {
@@ -100,7 +141,11 @@ struct ContentView: View {
                 }
             }
             .navigationTitle(store.snapshot?.settings.name ?? "DroboControl")
-            .navigationSubtitle(store.isSimulated ? "Simulated B810i Wire Mode" : "Live TCP 5001 (\(store.savedHostAddress))")
+            .navigationSubtitle(
+                store.isSimulated
+                    ? "Simulated B810i (Demo Mode)"
+                    : (store.isConnected ? "Live TCP 5001 (\(store.savedHostAddress))" : "Real Hardware First · Read-Only")
+            )
             .toolbar {
                 ToolbarItemGroup(placement: .primaryAction) {
                     if store.isSimulated {
@@ -138,14 +183,14 @@ struct ContentView: View {
                     } label: {
                         Label("Refresh", systemImage: "arrow.clockwise")
                     }
-                    .disabled(store.isPolling)
+                    .disabled(store.isPolling || !store.isConnected)
                 }
             }
         }
         .frame(minWidth: 920, minHeight: 620)
         .task {
-            if store.snapshot == nil {
-                store.startAutoPolling(intervalSeconds: 10)
+            if store.mode == .unconnected && store.snapshot == nil {
+                await store.discoverAndConnect()
             }
         }
         .sheet(isPresented: $showingConnectSheet) {
@@ -187,9 +232,20 @@ struct ContentView: View {
                         Task { await store.scanNetwork() }
                     }
                     .disabled(store.isScanning)
-                    Button("Use Simulator Instead") {
-                        showingConnectSheet = false
-                        Task { await store.switchToSimulation(.healthy) }
+                    if store.demoModeEnabled {
+                        Button("Use Simulator Instead") {
+                            showingConnectSheet = false
+                            Task { await store.switchToSimulation(.healthy) }
+                        }
+                    } else {
+                        Button("Enable Demo Mode…") {
+                            showingConnectSheet = false
+                            Task {
+                                await store.setDemoMode(true)
+                                await store.switchToSimulation(.healthy)
+                            }
+                        }
+                        .help("Opt-in simulator — no real hardware required")
                     }
                     Spacer()
                     Button("Cancel", role: .cancel) {

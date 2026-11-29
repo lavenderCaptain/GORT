@@ -62,8 +62,86 @@ struct OverviewDashboardView: View {
                             .frame(maxWidth: .infinity)
                     }
                 }
+
+                SystemTelemetryCard(snapshot: snapshot)
             }
             .padding(24)
+        }
+    }
+}
+
+/// B810i extended telemetry pages: 0x33 ESASystemInfo (uptime/counters),
+/// 0x34 ESASystemPerformance (metric blob / extended value), 0x80
+/// ESAEventMessages (device event history). Older firmware generations don't
+/// serve these pages — the card hides itself entirely when none are present.
+struct SystemTelemetryCard: View {
+    let snapshot: DroboSnapshot
+
+    private var hasContent: Bool {
+        snapshot.systemInfo != nil || snapshot.systemPerformance != nil || snapshot.eventLog != nil
+    }
+
+    private func uptimeString(_ seconds: UInt32) -> String {
+        let d = seconds / 86_400
+        let h = (seconds % 86_400) / 3_600
+        let m = (seconds % 3_600) / 60
+        let s = seconds % 60
+        switch (d, h) {
+        case (let d, _) where d > 0: return "\(d)d \(h)h \(m)m \(s)s"
+        case (0, let h) where h > 0: return "\(h)h \(m)m \(s)s"
+        default: return "\(m)m \(s)s"
+        }
+    }
+
+    var body: some View {
+        if hasContent {
+            VStack(alignment: .leading, spacing: 14) {
+                Label("System Telemetry", systemImage: "gauge.with.dots.needle.67percent")
+                    .font(.headline)
+
+                if let info = snapshot.systemInfo {
+                    Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 9) {
+                        InspectorRow(key: "Uptime (0x33)", value: uptimeString(info.uptimeSeconds))
+                        InspectorRow(key: "Counter 2", value: "\(info.counter2)", monospaced: true)
+                        InspectorRow(key: "Counter 3", value: "\(info.counter3)", monospaced: true)
+                    }
+                }
+
+                if let perf = snapshot.systemPerformance {
+                    Divider()
+                    Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 9) {
+                        InspectorRow(key: "Metric Count (0x34)", value: "\(perf.metricCount)", monospaced: true)
+                        if let a = perf.leadingUInt64 {
+                            InspectorRow(key: "Metric Blob [0]", value: "\(a)", monospaced: true)
+                        }
+                        if let b = perf.trailingUInt64 {
+                            InspectorRow(key: "Metric Blob [1]", value: "\(b)", monospaced: true)
+                        }
+                        InspectorRow(
+                            key: "Extended Value",
+                            value: "\(perf.extendedValue) (valid when count > 1)",
+                            monospaced: perf.extendedValue > 0
+                        )
+                    }
+                }
+
+                if let page = snapshot.eventLog {
+                    Divider()
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Device Event Log (0x80) — \(page.entries.count) entr\(page.entries.count == 1 ? "y" : "ies"), messageIndex \(page.messageIndex)")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        ForEach(page.entries.suffix(5).reversed(), id: \.index) { entry in
+                            let state = entry.state.map { String(format: " state=0x%02x", $0) } ?? ""
+                            Text(String(format: "type=0x%02x  eventID=0x%08x%@", entry.type, entry.eventID, state))
+                                .font(.caption.monospaced())
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            }
+            .padding(18)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         }
     }
 }
