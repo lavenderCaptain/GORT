@@ -164,8 +164,30 @@ public actor DroboClient {
             bays = try ESAModePageCodec.parseSlotInfo(slotRaw)
         }
 
+        // Authoritative volume list: sysop 0x83 getLUNsInfoEx2, paged until the final batch.
+        // (The 0x04 mode page below only carries capacity for protected-pool LUNs.)
+        let ex2Raw = try? await sysopDataInPaged(
+            opcode: 0x83, batchSize: ESAModePageCodec.lunInfoEx2BatchBytes)
+        let ex2Vols = ex2Raw.flatMap { try? ESAModePageCodec.parseLUNInfoEx2($0) }
+
         let lunRaw = try await modeSense(subPage: .lunInfo, payloadSize: 0x135)
         var volumes = (try? ESAModePageCodec.parseLUNInfo(lunRaw)) ?? []
+        if let ex2Vols, !ex2Vols.isEmpty {
+            // Merge mode-page capacity into matching LUNs, add LUNs the mode page never exposes.
+            for v in ex2Vols {
+                if let idx = volumes.firstIndex(where: { $0.lunID == v.lunID }) {
+                    if volumes[idx].maxCapacityBytes == 0 {
+                        volumes[idx].maxCapacityBytes = v.maxCapacityBytes
+                    }
+                    if volumes[idx].uniqueID == 0 { volumes[idx].uniqueID = v.uniqueID }
+                    if volumes[idx].name.isEmpty { volumes[idx].name = v.name }
+                    if volumes[idx].iSCSITargetName.isEmpty { volumes[idx].iSCSITargetName = v.iSCSITargetName }
+                } else {
+                    volumes.append(v)
+                }
+            }
+            volumes.sort { $0.lunID < $1.lunID }
+        }
 
         // Overlay each LUN's host access mode from the 0x0b ESASetSingleInitiator page.
         // Disabled by default: B810i firmware does not implement this page and hangs on it.
@@ -257,6 +279,49 @@ public actor DroboClient {
         let alloc = payloadSize &+ 0x10
         let cdb = ESACDB.modeSense10(subPage: subPage.rawValue, allocationLength: alloc)
         return try await transport.dataIn(cdb: cdb, expectedLength: UInt32(alloc))
+    }
+
+    /// Raw data-in 0xea sysop capture (read-only; allowed by the safe-mode gate).
+    /// Used to inspect vendor sysop payloads (e.g. 0x83 getLUNsInfoEx2) before writing decoders.
+    public func sysopDataIn(opcode: UInt8, length: UInt16, subParam: UInt8 = 0) async throws -> Data {
+        let cdb = ESACDB.systemOperation(
+            opcode: opcode, sequence: nextSequence(), length: length, isDataIn: true,
+            controlByte: subParam
+        )
+        return try await transport.dataIn(cdb: cdb, expectedLength: UInt32(length))
+    }
+
+    /// Paged data-in sysop fetch (ESASCSISession::getLUNsInfoEx2 @ 0x1000a4b7c model):
+    /// batch 0 starts at subParam 0; each subsequent batch starts at (last record's first
+    /// byte) + 1; the batch header's [2] bit0 set means "final batch". Records are
+    /// variable-size: 0x11d fixed part + n*(0xe0 name block + 4 IP) trailing region, so
+    /// the pager walks each record with its real stride rather than assuming a constant one.
+    public func sysopDataInPaged(opcode: UInt8, batchSize: UInt16) async throws -> [Data] {
+        var batches: [Data] = []
+        var start: UInt8 = 0
+        while true {
+            let raw = try await sysopDataIn(opcode: opcode, length: batchSize, subParam: start)
+            batches.append(raw)
+            let bytes = [UInt8](raw)
+            guard bytes.count >= 3, bytes[2] & 1 == 0 else { break }   // bit0 set == final batch
+            let count = Int(bytes[1])
+            var off = 3
+            var lastFirst: UInt8 = 0
+            for _ in 0..<count {
+                guard off + 0x11d <= bytes.count else {
+                    throw ESAError.truncatedData(expected: off + 0x11d, actual: bytes.count,
+                                                 context: "sysop batch record \(count)")
+                }
+                let n = Int(bytes[off + 0x107])
+                lastFirst = bytes[off]
+                off += 0x11d + n * 0xe4
+            }
+            guard off == bytes.count else {
+                throw ESAError.truncatedData(expected: off, actual: bytes.count, context: "sysop batch total")
+            }
+            start = lastFirst &+ 1
+        }
+        return batches
     }
 
     // MARK: Read-Only Safe Sysops
@@ -703,8 +768,21 @@ public actor SimulatedB810iTransport: DroboTransport {
             framed.append(contentsOf: body)
             return Data(framed)
 
-        case 0xea:
+        case 0xea: // SYSTEM OPERATION
             let sysOp = ESASysOp(rawValue: cdb[3])
+            if sysOp == .getLUNsInfoEx2 {
+                // Serves records whose LUN id >= subParam (cdb[9]); the pager resumes from
+                // the last record's first byte + 1 and stops once bit0 of the more-flag is set.
+                // Simulated list is small, so one final batch always suffices.
+                let startID = cdb[9]
+                let batch = ESAModePageCodec.generateLUNInfoEx2Batch(records: volumes
+                    .filter { $0.lunID >= startID }
+                    .map { (lunID: $0.lunID, uniqueID: $0.uniqueID,
+                            iqn: "iqn.2005-06.com.drobo:b810i.sim.lun\($0.lunID)",
+                            name: $0.name, maxBytes: $0.maxBytes) },
+                    moreFlag: 1)
+                return batch
+            }
             if sysOp == .getDimLevel {
                 var out = [UInt8](repeating: 0, count: 2)
                 Wire.putBE16(&out, 0, dimLevel)

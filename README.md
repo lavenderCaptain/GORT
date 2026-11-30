@@ -19,7 +19,8 @@ An open, read-only monitor and control stack for the **Drobo B810i** iSCSI SAN a
 
 | Page | Meaning | Status |
 |---|---|---|
-| `0x04` | LUN/volume settings (v1) | ✅ read path live-verified; write CDB byte-exact but **never issued** (safe mode is the default) |
+| `0x04` | LUN/volume settings (v1) | ✅ read path live-verified; write CDB byte-exact but **never issued** (safe mode is the default). Note: this page only carries protected-pool LUNs — the complete list lives on `0x83` |
+| `0x83` | `getLUNsInfoEx2` — the authoritative volume list, via the `0xea` sysop CDB (paged batches) | ✅ byte-exact vs. two live units; decoded names, IQNs, thin-provision sentinel, connected initiators |
 | `0x33` | System telemetry (512 metrics) | ✅ byte-exact vs. two live units |
 | `0x34` | Drive-level telemetry | ✅ byte-exact vs. two live units |
 | `0x80` | Event log (ESAEventMessages mode page) | ⚠️ decoded, but **gated OFF** — B810i fw 2.0.1 hangs on it (live-verified on both units, same as `0x07`/`0x0b`) |

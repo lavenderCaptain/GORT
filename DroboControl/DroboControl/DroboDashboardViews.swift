@@ -441,6 +441,22 @@ struct VolumeCard: View {
                     .background(.secondary.opacity(0.12), in: Capsule())
             }
 
+            if !volume.connectedInitiators.isEmpty {
+                HStack(alignment: .top) {
+                    Text("Initiator\(volume.connectedInitiators.count == 1 ? "" : "s"):")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    VStack(alignment: .leading, spacing: 2) {
+                        ForEach(volume.connectedInitiators, id: \.self) { initiator in
+                            Text(initiator)
+                                .font(.caption.monospaced())
+                                .textSelection(.enabled)
+                        }
+                    }
+                    Spacer()
+                }
+            }
+
             if !volume.iSCSITargetName.isEmpty {
                 HStack {
                     Text("Target IQN:")

@@ -576,8 +576,10 @@ public struct ESAOptions2Page: Equatable, Sendable {
 public struct ESALUNVolume: Identifiable, Equatable, Sendable {
     public var id: Int { Int(lunID) }
     public let lunID: UInt8
-    public let uniqueID: UInt16
-    public let maxCapacityBytes: UInt64
+    /// Overlaid with sysop 0x83 (getLUNsInfoEx2) data when the 0x04 mode page omits it.
+    public var uniqueID: UInt16
+    /// Overlaid with sysop 0x83 (getLUNsInfoEx2) data when the 0x04 mode page omits it.
+    public var maxCapacityBytes: UInt64
     public let usedCapacityBytes: UInt64
     public let partitionScheme: UInt8
     public let partitionCount: UInt8
@@ -1282,6 +1284,136 @@ public enum ESAModePageCodec {
             try validateHeader(b, expectedSubPage: 0x15, minLength: 0x21, context: "ESALUNMappingInfo")
             return (b[5], Wire.be16(b, 6), Wire.cString(b, 8, maxLength: 0x19))
         }
+    }
+
+    // MARK: 0x83 sysop — getLUNsInfoEx2 (ESASCSISession::getLUNsInfoEx2 @ 0x1000a4b7c)
+    //
+    // Wire layout (live-verified B810i fw 2.0.1, 1143-byte batch = 3-byte header + 4 x 0x11d records):
+    //   [0]    version (1 on this generation)
+    //   [1]    record count in this batch
+    //   [2]    more-flag; bit0 == 1 on the FINAL batch (the vendor pager re-requests from
+    //          the last record's first byte + 1 until bit0 is set — see getLUNsInfoEx2 cVar12)
+    //   record @ 3 + i*0x11d:
+    //     [0x000]      LUN id (first byte — the pager resumes from this + 1)
+    //     [0x003..0x04] BE16 unique LUN id
+    //     [0x005..]    IQN target name (ASCII, NUL-terminated)
+    //     [0x035..]    volume name (UTF-16LE, NUL-terminated; absent = never named)
+    //     [0x108]      flags (bit2 = single-initiator on version >= 2 firmware)
+    //     [0x111..0x118] BE64 max capacity (all-ones = thin/unset sentinel)
+    //     [0x11c]      reserved
+
+    /// Batch size the vendor client allocates for 0x83 (0x7c00 at 0x1000a4bbd).
+    public static let lunInfoEx2BatchBytes: UInt16 = 0x7c00
+
+    /// Parses one or more concatenated `getLUNsInfoEx2` batches (each: 3-byte header + N
+    /// variable-size records — 0x11d fixed part + n*(0xe0 name block + 4-byte IP) trailing
+    /// region, exactly as served by B810i fw 2.0.1) into volume descriptors.
+    public static func parseLUNInfoEx2(_ batches: [Data]) throws -> [ESALUNVolume] {
+        var volumes: [ESALUNVolume] = []
+        var seenIDs: Set<UInt8> = []
+        for batch in batches {
+            try batch.withUnsafeBytes { rawBuf in
+                let b = rawBuf.bindMemory(to: UInt8.self)
+                guard b.count >= 3 else {
+                    throw ESAError.truncatedData(expected: 3, actual: b.count, context: "LUNInfoEx2 batch")
+                }
+                let count = Int(b[1])
+                // Walk records with their real (variable) stride to learn the true total length.
+                var strideEnd = 3
+                var strides: [(base: Int, blocks: Int)] = []
+                strides.reserveCapacity(count)
+                for _ in 0..<count {
+                    guard strideEnd + 0x11d <= b.count else {
+                        throw ESAError.truncatedData(
+                            expected: strideEnd + 0x11d, actual: b.count, context: "LUNInfoEx2 batch"
+                        )
+                    }
+                    let blocks = Int(b[strideEnd + 0x107])
+                    strides.append((strideEnd, blocks))
+                    strideEnd += 0x11d + blocks * 0xe4
+                }
+                guard b.count == strideEnd else {
+                    throw ESAError.truncatedData(
+                        expected: strideEnd, actual: b.count, context: "LUNInfoEx2 batch"
+                    )
+                }
+                // Batches overlap at slot boundaries (the firmware resumes from a slot index,
+                // not a LUN id), so a LUN can appear in two consecutive batches. First seen wins.
+                for (base, blocks) in strides {
+                    let lunID = b[base]
+                    if seenIDs.contains(lunID) { continue }
+                    seenIDs.insert(lunID)
+                    let uniqueID = Wire.be16(b, base + 3)
+                    let iqn = Wire.cString(b, base + 5, maxLength: 0x7f)
+                    // Connected initiators: one 0xe0-wide ASCII IQN block per initiator at
+                    // base+0x11d, then a packed array of 4-byte big-endian IP octets.
+                    var initiators: [String] = []
+                    let ipArray = base + 0x11d + blocks * 0xe0
+                    for k in 0..<blocks {
+                        let name = Wire.cString(b, base + 0x11d + k * 0xe0, maxLength: 0xdf)
+                        let ip = "\(b[ipArray + k * 4]).\(b[ipArray + k * 4 + 1]).\(b[ipArray + k * 4 + 2]).\(b[ipArray + k * 4 + 3])"
+                        initiators.append("\(name) @ \(ip)")
+                    }
+                    // Volume name: UTF-16LE run in the name window (offset varies per record;
+                    // absent in unnamed batches). Scan for the first low-byte/zero high-byte pair.
+                    var name = ""
+                    let nameEnd = base + 0x107
+                    var j = base + 0x35
+                    while j + 3 < nameEnd, !(b[j] != 0 && b[j + 1] == 0 && b[j + 2] != 0 && b[j + 3] == 0) {
+                        j += 1
+                    }
+                    if j + 3 < nameEnd {
+                        var units: [UInt16] = []
+                        while j + 1 < nameEnd, !(b[j] == 0 && b[j + 1] == 0) {
+                            units.append(UInt16(b[j]) | (UInt16(b[j + 1]) << 8))
+                            j += 2
+                        }
+                        name = String(decoding: units, as: UTF16.self)
+                    }
+                    let rawMax = Wire.be64(b, base + 0x111)
+                    volumes.append(ESALUNVolume(
+                        lunID: lunID,
+                        uniqueID: uniqueID,
+                        maxCapacityBytes: rawMax == UInt64.max ? 0 : rawMax,
+                        name: name,
+                        iSCSITargetName: iqn,
+                        connectedInitiators: initiators
+                    ))
+                }
+            }
+        }
+        return volumes
+    }
+
+    /// Generates one 0x83 batch exactly as B810i fw 2.0.1 serves it: 3-byte header +
+    /// N x 0x11d fixed records (IQN ASCII at +5, UTF-16LE name at +0x35). Pass
+    /// maxBytes == nil to emit the thin/unset all-ones sentinel observed on the live unit.
+    public static func generateLUNInfoEx2Batch(
+        records: [(lunID: UInt8, uniqueID: UInt16, iqn: String, name: String, maxBytes: UInt64?)],
+        version: UInt8 = 1,
+        moreFlag: UInt8 = 1
+    ) -> Data {
+        var out = [UInt8](repeating: 0, count: 3 + records.count * 0x11d)
+        out[0] = version
+        out[1] = UInt8(records.count)
+        out[2] = moreFlag
+        for (i, rec) in records.enumerated() {
+            let base = 3 + i * 0x11d
+            out[base] = rec.lunID
+            Wire.putBE16(&out, base + 3, rec.uniqueID)
+            let iqnBytes = Array(rec.iqn.utf8.prefix(0x7f))
+            out.replaceSubrange((base + 5)..<(base + 5 + iqnBytes.count), with: iqnBytes)
+            let nameBytes = Array(rec.name.utf16)
+            if !rec.name.isEmpty {
+                for (j, unit) in nameBytes.enumerated() {
+                    out[base + 0x35 + j * 2] = UInt8(unit & 0xFF)
+                    out[base + 0x36 + j * 2] = UInt8(unit >> 8)
+                }
+            }
+            Wire.putBE64(&out, base + 0x111, rec.maxBytes ?? UInt64.max) // nil = thin sentinel
+            out[base + 0x11c] = 0x40
+        }
+        return Data(out)
     }
 
     // MARK: 0x0b ESASetSingleInitiator (generate @ ESASetSingleInitiator::parse @ 0x1000a177a,

@@ -23,6 +23,8 @@ var showHex = false
 var asJSON = false
 var demoMode = false
 var probePages: [UInt8]?
+var probeSysop: UInt8?
+var probeLength: UInt16 = 0x1000
 
 func printUsage() {
     print("""
@@ -31,9 +33,10 @@ func printUsage() {
                                                  Read-only status of a real B810i (discovered on the LAN); --demo = offline simulated B810i
       droboctl discover [--timeout <sec>] [--hex]
                                                  UDP 5002 DRINETTM broadcast scan
-      droboctl probe [--host <B810i-IP>] [--demo] [--pages 0x33,0x34,0x80]
+      droboctl probe [--host <B810i-IP>] [--demo] [--pages 0x33,0x34,0x80] [--sysop 0x83] [--length 0x1000]
                                                  Raw Mode Sense capture of extended pages (0x33/0x34/0x80) with hex dump
-                                                 and decoded fields, for byte-exact conformance pinning
+                                                 and decoded fields, for byte-exact conformance pinning;
+                                                 --sysop = raw data-in 0xea vendor sysop capture (e.g. 0x83 getLUNsInfoEx2)
     """)
 }
 
@@ -75,6 +78,27 @@ while idx < args.count {
         }
         probePages = pages
         idx += 1
+    case "--sysop":
+        guard idx + 1 < args.count else { printUsage(); exit(2) }
+        let t = args[idx + 1].trimmingCharacters(in: .whitespaces)
+        let hex = t.lowercased().hasPrefix("0x") ? String(t.dropFirst(2)) : t
+        guard let op = UInt8(hex, radix: 16) ?? UInt8(t, radix: 10) else {
+            fputs("droboctl error: bad sysop opcode \(t)\n", stderr)
+            exit(2)
+        }
+        probeSysop = op
+        idx += 1
+    case "--length":
+        guard idx + 1 < args.count else { printUsage(); exit(2) }
+        let t = args[idx + 1].trimmingCharacters(in: .whitespaces)
+        let hex = t.lowercased().hasPrefix("0x") ? String(t.dropFirst(2)) : t
+        guard let n = UInt16(hex, radix: 16) ?? UInt16(t, radix: 10) else {
+            fputs("droboctl error: bad length \(t)\n", stderr)
+            exit(2)
+        }
+        probeLength = n
+        idx += 1
+
     case "--help", "-?":
         printUsage()
         exit(0)
@@ -197,12 +221,16 @@ Task {
     if subcommand == "probe" {
         let pages = probePages ?? [0x33, 0x34, 0x80]
         let sizes: [UInt8: UInt16] = [
+            0x04: 0x135,
+            0x15: 0x40,
             0x33: 0x18,
             0x34: 0x20,
             0x35: 0x0c + 8 * 0x6c,
             0x80: 0x1000
         ]
         let names: [UInt8: String] = [
+            0x04: "ESALUNInfo (v1)",
+            0x15: "ESALUNMappingInfo",
             0x33: "ESASystemInfo",
             0x34: "ESASystemPerformance",
             0x35: "ESASlotInfo2",
@@ -274,6 +302,30 @@ Task {
                 client = DroboClient(transport: t)
             }
 
+            if let op = probeSysop {
+                do {
+                    let batches = try await client.sysopDataInPaged(opcode: op, batchSize: probeLength)
+                    print("=== sysop 0x\(String(format: "%02x", op)) paged: \(batches.count) batch(es), \(batches.map(\.count).reduce(0, +)) bytes total ===")
+                    for (bi, raw) in batches.enumerated() {
+                        print("  batch \(bi) (served \(raw.count) bytes):")
+                        print(hexDump(raw))
+                    }
+                    if op == 0x83 {
+                        do {
+                            let vols = try ESAModePageCodec.parseLUNInfoEx2(batches)
+                            print("  decoded \(vols.count) LUN(s):")
+                            for v in vols {
+                                print("    LUN \(v.lunID) \"\(v.name)\" uniqueID=\(v.uniqueID) max=\(v.maxCapacityBytes) target=\(v.iSCSITargetName)")
+                            }
+                        } catch {
+                            print("  decode error: \(error.localizedDescription)")
+                        }
+                    }
+                } catch {
+                    print("=== sysop 0x\(String(format: "%02x", op)) ===\n  ERROR: \(error.localizedDescription)")
+                }
+                print()
+            }
             for subPage in pages {
                 let size = sizes[subPage] ?? 0x40
                 let label = names[subPage] ?? "Unknown"
@@ -378,7 +430,9 @@ Task {
         }
         print("\niSCSI Volumes:")
         for vol in snap.volumes {
-            print("  LUN \(vol.lunID) (ID \(vol.uniqueID)): \(DroboFormat.exactTerabytes(vol.maxCapacityBytes)) max")
+            let cap = vol.maxCapacityBytes == 0 ? "thin (no fixed max)" : "\(DroboFormat.exactTerabytes(vol.maxCapacityBytes)) max"
+            let name = vol.name.isEmpty ? "" : "  \"\(vol.name)\""
+            print("  LUN \(vol.lunID) (ID \(vol.uniqueID))\(name): \(cap)")
         }
 
         if let info = snap.systemInfo {
