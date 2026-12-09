@@ -1,0 +1,2706 @@
+===== @ 1000b26d0 =====
+1000b26d0  PUSH RBP
+1000b26d1  MOV RBP,RSP
+1000b26d4  PUSH R15
+1000b26d6  PUSH R14
+1000b26d8  PUSH R13
+1000b26da  PUSH R12
+1000b26dc  PUSH RBX
+1000b26dd  SUB RSP,0x1d8
+1000b26e4  MOV R14,RDI
+1000b26e7  MOV RAX,qword ptr [0x1004ce130]   ; -> 1004ce130 PTR____stack_chk_guard_1004ce130
+1000b26ee  MOV RAX,qword ptr [RAX]   ; -> 100701268 ___stack_chk_guard
+1000b26f1  MOV qword ptr [RBP + -0x30],RAX   ; -> Stack[-0x38]
+1000b26f5  LEA RDI,[0x10040aa62]   ; -> 10040aa62 s_NetDiscoverAgent::HandleTimeoutE_10040aa62
+1000b26fc  XOR EAX,EAX
+1000b26fe  CALL 0x1000272e8   ; -> 1000272e8 TraceSimple
+1000b2703  LEA RDI,[R14 + 0x140]
+1000b270a  LEA RSI,[RBP + -0x94]   ; -> Stack[-0x9c]
+1000b2711  CALL 0x1000181b6   ; -> 1000181b6 Accept
+1000b2716  MOV R15,RAX
+1000b2719  TEST R15,R15
+1000b271c  JZ 0x1000b2882   ; -> 1000b2882 LAB_1000b2882
+1000b2722  MOV dword ptr [R14 + 0x2b8],0x0
+1000b272d  LEA RBX,[RBP + -0x88]   ; -> Stack[-0x90]
+1000b2734  MOV qword ptr [RBX],0x0   ; -> Stack[-0x90]
+1000b273b  MOV EDX,0x8
+1000b2740  XOR ECX,ECX
+1000b2742  MOV R8D,0x5
+1000b2748  XOR R9D,R9D
+1000b274b  MOV RDI,R15
+1000b274e  MOV RSI,RBX
+1000b2751  CALL 0x10001893a   ; -> 10001893a RecvWithTimeout
+1000b2756  LEA RSI,[0x10040aaed]   ; -> 10040aaed s_DRIDPROP_10040aaed
+1000b275d  MOV EDX,0x8
+1000b2762  MOV RDI,RBX
+1000b2765  CALL 0x1003b710c   ; -> 1003b710c _strncmp
+1000b276a  TEST EAX,EAX
+1000b276c  MOV qword ptr [RBP + -0xc8],R14   ; -> Stack[-0xd0]
+1000b2773  MOV qword ptr [RBP + -0xd0],R15   ; -> Stack[-0xd8]
+1000b277a  JZ 0x1000b2915   ; -> 1000b2915 LAB_1000b2915
+1000b2780  LEA RSI,[0x100405eec]   ; -> 100405eec s_DRINASD_100405eec
+1000b2787  LEA RDI,[RBP + -0x88]   ; -> Stack[-0x90]
+1000b278e  MOV EDX,0x8
+1000b2793  CALL 0x1003b710c   ; -> 1003b710c _strncmp
+1000b2798  TEST EAX,EAX
+1000b279a  JZ 0x1000b28d2   ; -> 1000b28d2 LAB_1000b28d2
+1000b27a0  LEA RSI,[0x100405efd]   ; -> 100405efd s_DRINASDL_100405efd
+1000b27a7  LEA RDI,[RBP + -0x88]   ; -> Stack[-0x90]
+1000b27ae  MOV EDX,0x8
+1000b27b3  CALL 0x1003b710c   ; -> 1003b710c _strncmp
+1000b27b8  TEST EAX,EAX
+1000b27ba  JZ 0x1000b28d2   ; -> 1000b28d2 LAB_1000b28d2
+1000b27c0  LEA RSI,[0x10040ab39]   ; -> 10040ab39 s_DRINASD4_10040ab39
+1000b27c7  LEA RDI,[RBP + -0x88]   ; -> Stack[-0x90]
+1000b27ce  MOV EDX,0x8
+1000b27d3  CALL 0x1003b710c   ; -> 1003b710c _strncmp
+1000b27d8  TEST EAX,EAX
+1000b27da  JZ 0x1000b2a4f   ; -> 1000b2a4f LAB_1000b2a4f
+1000b27e0  LEA RSI,[0x10040ab42]   ; -> 10040ab42 s_FUGINASD_10040ab42
+1000b27e7  LEA RDI,[RBP + -0x88]   ; -> Stack[-0x90]
+1000b27ee  MOV EDX,0x8
+1000b27f3  CALL 0x1003b710c   ; -> 1003b710c _strncmp
+1000b27f8  TEST EAX,EAX
+1000b27fa  JZ 0x1000b29fd   ; -> 1000b29fd LAB_1000b29fd
+1000b2800  LEA RSI,[0x10040ab4b]   ; -> 10040ab4b s_B800FSID_10040ab4b
+1000b2807  LEA RDI,[RBP + -0x88]   ; -> Stack[-0x90]
+1000b280e  MOV EDX,0x8
+1000b2813  CALL 0x1003b710c   ; -> 1003b710c _strncmp
+1000b2818  TEST EAX,EAX
+1000b281a  JZ 0x1000b29fd   ; -> 1000b29fd LAB_1000b29fd
+1000b2820  LEA RSI,[0x1004007d1]   ; -> 1004007d1 s_GORTMGMT_1004007d1
+1000b2827  LEA RDI,[RBP + -0x88]   ; -> Stack[-0x90]
+1000b282e  MOV EDX,0x8
+1000b2833  CALL 0x1003b710c   ; -> 1003b710c _strncmp
+1000b2838  TEST EAX,EAX
+1000b283a  JZ 0x1000b2ad0   ; -> 1000b2ad0 LAB_1000b2ad0
+1000b2840  LEA RSI,[0x100405ef4]   ; -> 100405ef4 s_DRINETTM_100405ef4
+1000b2847  LEA RDI,[RBP + -0x88]   ; -> Stack[-0x90]
+1000b284e  MOV EDX,0x8
+1000b2853  CALL 0x1003b710c   ; -> 1003b710c _strncmp
+1000b2858  TEST EAX,EAX
+1000b285a  JZ 0x1000b2b24   ; -> 1000b2b24 LAB_1000b2b24
+1000b2860  LEA RDI,[0x10040ab54]   ; -> 10040ab54 s_NetDiscoveryThread::HandleTimeou_10040ab54
+1000b2867  LEA RSI,[RBP + -0x88]   ; -> Stack[-0x90]
+1000b286e  XOR EAX,EAX
+1000b2870  CALL 0x1000272e8   ; -> 1000272e8 TraceSimple
+1000b2875  MOV RDI,R15
+1000b2878  CALL 0x100094460   ; -> 100094460 ~NetSocket
+1000b287d  JMP 0x1000b2b41   ; -> 1000b2b41 LAB_1000b2b41
+1000b2882  MOV ECX,dword ptr [R14 + 0x2b8]
+1000b2889  LEA EAX,[RCX + 0x1]
+1000b288c  MOV dword ptr [R14 + 0x2b8],EAX
+1000b2893  CMP ECX,0x2
+1000b2896  JG 0x1000b28ad   ; -> 1000b28ad LAB_1000b28ad
+1000b2898  LEA RDI,[0x10040aaae]   ; -> 10040aaae s_NetDiscoverAgent::HandleTimeoutE_10040aaae
+1000b289f  XOR EAX,EAX
+1000b28a1  CALL 0x1000272e8   ; -> 1000272e8 TraceSimple
+1000b28a6  MOV EAX,dword ptr [R14 + 0x2b8]
+1000b28ad  MOV EBX,0xea60
+1000b28b2  CMP EAX,0x64
+1000b28b5  JG 0x1000b368f   ; -> 1000b368f LAB_1000b368f
+1000b28bb  MOV EBX,0x2710
+1000b28c0  CMP EAX,0xa
+1000b28c3  JG 0x1000b368f   ; -> 1000b368f LAB_1000b368f
+1000b28c9  MOV EBX,dword ptr [R14 + 0x8]
+1000b28cd  JMP 0x1000b368f   ; -> 1000b368f LAB_1000b368f
+1000b28d2  MOV EDI,0x126
+1000b28d7  CALL 0x1003b6b60   ; -> 1003b6b60 operator.new
+1000b28dc  MOV RBX,RAX
+1000b28df  LEA R15,[RBX + 0x8]
+1000b28e3  MOV R14D,0x11e
+1000b28e9  MOV ESI,0x11e
+1000b28ee  MOV RDI,R15
+1000b28f1  CALL 0x1003b6b72   ; -> 1003b6b72 ___bzero
+1000b28f6  MOV RAX,qword ptr [RBP + -0x88]   ; -> Stack[-0x90]
+1000b28fd  MOV RCX,RBX
+1000b2900  MOV qword ptr [RBP + -0xb8],RCX   ; -> Stack[-0xc0]
+1000b2907  MOV qword ptr [RBX],RAX
+1000b290a  XOR EAX,EAX
+1000b290c  MOV qword ptr [RBP + -0xc0],RAX   ; -> Stack[-0xc8]
+1000b2913  JMP 0x1000b296e   ; -> 1000b296e LAB_1000b296e
+1000b2915  LEA RDI,[0x10040aaf6]   ; -> 10040aaf6 s_NetDiscoveryThread::HandleTimeou_10040aaf6
+1000b291c  LEA RSI,[0x10040aaed]   ; -> 10040aaed s_DRIDPROP_10040aaed
+1000b2923  XOR EAX,EAX
+1000b2925  MOV qword ptr [RBP + -0xb8],RAX   ; -> Stack[-0xc0]
+1000b292c  XOR EAX,EAX
+1000b292e  CALL 0x1000272e8   ; -> 1000272e8 TraceSimple
+1000b2933  MOV EDI,0x126
+1000b2938  CALL 0x1003b6b60   ; -> 1003b6b60 operator.new
+1000b293d  MOV RBX,RAX
+1000b2940  LEA R15,[RBX + 0x8]
+1000b2944  MOV R14D,0x11e
+1000b294a  MOV ESI,0x11e
+1000b294f  MOV RDI,R15
+1000b2952  CALL 0x1003b6b72   ; -> 1003b6b72 ___bzero
+1000b2957  MOV RAX,0x504f525044495244
+1000b2961  MOV RCX,RBX
+1000b2964  MOV qword ptr [RBP + -0xc0],RCX   ; -> Stack[-0xc8]
+1000b296b  MOV qword ptr [RBX],RAX
+1000b296e  XOR EAX,EAX
+1000b2970  MOV qword ptr [RBP + -0x90],RAX   ; -> Stack[-0x98]
+1000b2977  XOR R13D,R13D
+1000b297a  XOR R12D,R12D
+1000b297d  XOR ECX,ECX
+1000b297f  MOV R8D,0x2
+1000b2985  XOR R9D,R9D
+1000b2988  MOV RBX,qword ptr [RBP + -0xd0]   ; -> Stack[-0xd8]
+1000b298f  MOV RDI,RBX
+1000b2992  MOV RSI,R15
+1000b2995  MOV RDX,R14
+1000b2998  CALL 0x10001893a   ; -> 10001893a RecvWithTimeout
+1000b299d  MOV R15,RAX
+1000b29a0  MOV RDI,RBX
+1000b29a3  CALL 0x100094460   ; -> 100094460 ~NetSocket
+1000b29a8  MOV RDI,RBX
+1000b29ab  CALL 0x1003b6b48   ; -> 1003b6b48 operator.delete
+1000b29b0  CMP R15,R14
+1000b29b3  SETC AL
+1000b29b6  MOV R15,qword ptr [RBP + -0xc8]   ; -> Stack[-0xd0]
+1000b29bd  MOV RBX,qword ptr [RBP + -0xc0]   ; -> Stack[-0xc8]
+1000b29c4  MOV R14,qword ptr [RBP + -0xb8]   ; -> Stack[-0xc0]
+1000b29cb  JC 0x1000b2c63   ; -> 1000b2c63 LAB_1000b2c63
+1000b29d1  MOV dword ptr [RBP + -0x80],0x0   ; -> Stack[-0x88]
+1000b29d8  TEST RBX,RBX
+1000b29db  JZ 0x1000b29e8   ; -> 1000b29e8 LAB_1000b29e8
+1000b29dd  MOV ESI,dword ptr [RBX + 0x11a]
+1000b29e3  JMP 0x1000b2b5e   ; -> 1000b2b5e LAB_1000b2b5e
+1000b29e8  TEST R14,R14
+1000b29eb  JZ 0x1000b2aa3   ; -> 1000b2aa3 LAB_1000b2aa3
+1000b29f1  MOV ESI,dword ptr [R14 + 0x11a]
+1000b29f8  JMP 0x1000b2b5c   ; -> 1000b2b5c LAB_1000b2b5c
+1000b29fd  MOV EDI,0x126
+1000b2a02  CALL 0x1003b6b60   ; -> 1003b6b60 operator.new
+1000b2a07  MOV RBX,RAX
+1000b2a0a  LEA R15,[RBX + 0x8]
+1000b2a0e  MOV R14D,0x11e
+1000b2a14  MOV ESI,0x11e
+1000b2a19  MOV RDI,R15
+1000b2a1c  CALL 0x1003b6b72   ; -> 1003b6b72 ___bzero
+1000b2a21  MOV RAX,0x4453414e49475546
+1000b2a2b  MOV RCX,RBX
+1000b2a2e  MOV qword ptr [RBP + -0x90],RCX   ; -> Stack[-0x98]
+1000b2a35  MOV qword ptr [RBX],RAX
+1000b2a38  XOR EAX,EAX
+1000b2a3a  MOV qword ptr [RBP + -0xc0],RAX   ; -> Stack[-0xc8]
+1000b2a41  XOR EAX,EAX
+1000b2a43  MOV qword ptr [RBP + -0xb8],RAX   ; -> Stack[-0xc0]
+1000b2a4a  JMP 0x1000b2977   ; -> 1000b2977 LAB_1000b2977
+1000b2a4f  MOV EDI,0x132
+1000b2a54  CALL 0x1003b6b60   ; -> 1003b6b60 operator.new
+1000b2a59  MOV RBX,RAX
+1000b2a5c  LEA R15,[RBX + 0x8]
+1000b2a60  MOV R14D,0x12a
+1000b2a66  MOV ESI,0x12a
+1000b2a6b  MOV RDI,R15
+1000b2a6e  CALL 0x1003b6b72   ; -> 1003b6b72 ___bzero
+1000b2a73  MOV RAX,qword ptr [RBP + -0x88]   ; -> Stack[-0x90]
+1000b2a7a  MOV R12,RBX
+1000b2a7d  MOV qword ptr [RBX],RAX
+1000b2a80  XOR EAX,EAX
+1000b2a82  MOV qword ptr [RBP + -0xc0],RAX   ; -> Stack[-0xc8]
+1000b2a89  XOR EAX,EAX
+1000b2a8b  MOV qword ptr [RBP + -0xb8],RAX   ; -> Stack[-0xc0]
+1000b2a92  XOR EAX,EAX
+1000b2a94  MOV qword ptr [RBP + -0x90],RAX   ; -> Stack[-0x98]
+1000b2a9b  XOR R13D,R13D
+1000b2a9e  JMP 0x1000b297d   ; -> 1000b297d LAB_1000b297d
+1000b2aa3  TEST R12,R12
+1000b2aa6  JZ 0x1000b2ab5   ; -> 1000b2ab5 LAB_1000b2ab5
+1000b2aa8  MOV ESI,dword ptr [R12 + 0x11a]
+1000b2ab0  JMP 0x1000b2b5c   ; -> 1000b2b5c LAB_1000b2b5c
+1000b2ab5  MOV RAX,qword ptr [RBP + -0x90]   ; -> Stack[-0x98]
+1000b2abc  TEST RAX,RAX
+1000b2abf  JZ 0x1000b2b4e   ; -> 1000b2b4e LAB_1000b2b4e
+1000b2ac5  MOV ESI,dword ptr [RAX + 0x11a]
+1000b2acb  JMP 0x1000b2b5c   ; -> 1000b2b5c LAB_1000b2b5c
+1000b2ad0  MOV EDI,0x136
+1000b2ad5  CALL 0x1003b6b60   ; -> 1003b6b60 operator.new
+1000b2ada  MOV RBX,RAX
+1000b2add  LEA R15,[RBX + 0x8]
+1000b2ae1  MOV R14D,0x12e
+1000b2ae7  MOV ESI,0x12e
+1000b2aec  MOV RDI,R15
+1000b2aef  CALL 0x1003b6b72   ; -> 1003b6b72 ___bzero
+1000b2af4  MOV RAX,0x544d474d54524f47
+1000b2afe  MOV R13,RBX
+1000b2b01  MOV qword ptr [RBX],RAX
+1000b2b04  XOR EAX,EAX
+1000b2b06  MOV qword ptr [RBP + -0xc0],RAX   ; -> Stack[-0xc8]
+1000b2b0d  XOR EAX,EAX
+1000b2b0f  MOV qword ptr [RBP + -0xb8],RAX   ; -> Stack[-0xc0]
+1000b2b16  XOR EAX,EAX
+1000b2b18  MOV qword ptr [RBP + -0x90],RAX   ; -> Stack[-0x98]
+1000b2b1f  JMP 0x1000b297a   ; -> 1000b297a LAB_1000b297a
+1000b2b24  LEA RDI,[0x10040aaf6]   ; -> 10040aaf6 s_NetDiscoveryThread::HandleTimeou_10040aaf6
+1000b2b2b  LEA RSI,[0x100405ef4]   ; -> 100405ef4 s_DRINETTM_100405ef4
+1000b2b32  XOR EAX,EAX
+1000b2b34  CALL 0x1000272e8   ; -> 1000272e8 TraceSimple
+1000b2b39  MOV RDI,R15
+1000b2b3c  CALL 0x100094460   ; -> 100094460 ~NetSocket
+1000b2b41  MOV RDI,R15
+1000b2b44  CALL 0x1003b6b48   ; -> 1003b6b48 operator.delete
+1000b2b49  JMP 0x1000b28c9   ; -> 1000b28c9 LAB_1000b28c9
+1000b2b4e  XOR ESI,ESI
+1000b2b50  TEST R13,R13
+1000b2b53  JZ 0x1000b2b61   ; -> 1000b2b61 LAB_1000b2b61
+1000b2b55  MOV ESI,dword ptr [R13 + 0x11a]
+1000b2b5c  BSWAP ESI
+1000b2b5e  MOV dword ptr [RBP + -0x80],ESI   ; -> Stack[-0x88]
+1000b2b61  MOV RDI,qword ptr [R15 + 0x120]
+1000b2b68  CALL 0x1000b1c68   ; -> 1000b1c68 IsManualDiscoveryIP
+1000b2b6d  TEST AL,AL
+1000b2b6f  JNZ 0x1000b2bd0   ; -> 1000b2bd0 LAB_1000b2bd0
+1000b2b71  TEST RBX,RBX
+1000b2b74  JZ 0x1000b2b7e   ; -> 1000b2b7e LAB_1000b2b7e
+1000b2b76  MOV ESI,dword ptr [RBX + 0x120]
+1000b2b7c  JMP 0x1000b2bc1   ; -> 1000b2bc1 LAB_1000b2bc1
+1000b2b7e  TEST R14,R14
+1000b2b81  JZ 0x1000b2b8c   ; -> 1000b2b8c LAB_1000b2b8c
+1000b2b83  MOV ESI,dword ptr [R14 + 0x120]
+1000b2b8a  JMP 0x1000b2bbf   ; -> 1000b2bbf LAB_1000b2bbf
+1000b2b8c  TEST R12,R12
+1000b2b8f  JZ 0x1000b2b9b   ; -> 1000b2b9b LAB_1000b2b9b
+1000b2b91  MOV ESI,dword ptr [R12 + 0x120]
+1000b2b99  JMP 0x1000b2bbf   ; -> 1000b2bbf LAB_1000b2bbf
+1000b2b9b  MOV RAX,qword ptr [RBP + -0x90]   ; -> Stack[-0x98]
+1000b2ba2  TEST RAX,RAX
+1000b2ba5  JZ 0x1000b2baf   ; -> 1000b2baf LAB_1000b2baf
+1000b2ba7  MOV ESI,dword ptr [RAX + 0x120]
+1000b2bad  JMP 0x1000b2bbf   ; -> 1000b2bbf LAB_1000b2bbf
+1000b2baf  TEST R13,R13
+1000b2bb2  JZ 0x1000b34f0   ; -> 1000b34f0 LAB_1000b34f0
+1000b2bb8  MOV ESI,dword ptr [R13 + 0x120]
+1000b2bbf  BSWAP ESI
+1000b2bc1  MOV dword ptr [RBP + -0x80],ESI   ; -> Stack[-0x88]
+1000b2bc4  MOV RDI,qword ptr [R15 + 0x120]
+1000b2bcb  CALL 0x1000b1c68   ; -> 1000b1c68 IsManualDiscoveryIP
+1000b2bd0  XOR AL,0x1
+1000b2bd2  TEST AL,AL
+1000b2bd4  JZ 0x1000b2c61   ; -> 1000b2c61 LAB_1000b2c61
+1000b2bda  TEST R13,R13
+1000b2bdd  JZ 0x1000b2be8   ; -> 1000b2be8 LAB_1000b2be8
+1000b2bdf  MOV ESI,dword ptr [R13 + 0x126]
+1000b2be6  JMP 0x1000b2bf9   ; -> 1000b2bf9 LAB_1000b2bf9
+1000b2be8  TEST R12,R12
+1000b2beb  JZ 0x1000b3053   ; -> 1000b3053 LAB_1000b3053
+1000b2bf1  MOV ESI,dword ptr [R12 + 0x126]
+1000b2bf9  BSWAP ESI
+1000b2bfb  MOV dword ptr [RBP + -0x80],ESI   ; -> Stack[-0x88]
+1000b2bfe  MOV RDI,qword ptr [R15 + 0x120]
+1000b2c05  CALL 0x1000b1c68   ; -> 1000b1c68 IsManualDiscoveryIP
+1000b2c0a  TEST AL,AL
+1000b2c0c  JNZ 0x1000b2c47   ; -> 1000b2c47 LAB_1000b2c47
+1000b2c0e  TEST R13,R13
+1000b2c11  JZ 0x1000b2c26   ; -> 1000b2c26 LAB_1000b2c26
+1000b2c13  CMP byte ptr [R13 + 0x115],0x4
+1000b2c1b  JNZ 0x1000b2c38   ; -> 1000b2c38 LAB_1000b2c38
+1000b2c1d  MOV EAX,dword ptr [R13 + 0x12c]
+1000b2c24  JMP 0x1000b2c33   ; -> 1000b2c33 LAB_1000b2c33
+1000b2c26  TEST R12,R12
+1000b2c29  JZ 0x1000b2c38   ; -> 1000b2c38 LAB_1000b2c38
+1000b2c2b  MOV EAX,dword ptr [R12 + 0x12c]
+1000b2c33  BSWAP EAX
+1000b2c35  MOV dword ptr [RBP + -0x80],EAX   ; -> Stack[-0x88]
+1000b2c38  MOV RDI,qword ptr [R15 + 0x120]
+1000b2c3f  MOV ESI,dword ptr [RBP + -0x80]   ; -> Stack[-0x88]
+1000b2c42  CALL 0x1000b1c68   ; -> 1000b1c68 IsManualDiscoveryIP
+1000b2c47  XOR AL,0x1
+1000b2c49  TEST AL,AL
+1000b2c4b  JZ 0x1000b2c61   ; -> 1000b2c61 LAB_1000b2c61
+1000b2c4d  MOV RDI,qword ptr [R15 + 0x120]
+1000b2c54  LEA RSI,[RBP + -0x80]   ; -> Stack[-0x88]
+1000b2c58  CALL 0x1000b1bee   ; -> 1000b1bee IsManualDiscoveryIPEnabled
+1000b2c5d  XOR AL,0x1
+1000b2c5f  JMP 0x1000b2c63   ; -> 1000b2c63 LAB_1000b2c63
+1000b2c61  XOR EAX,EAX
+1000b2c63  TEST AL,AL
+1000b2c65  JNZ 0x1000b2d45   ; -> 1000b2d45 LAB_1000b2d45
+1000b2c6b  TEST RBX,RBX
+1000b2c6e  JZ 0x1000b2c82   ; -> 1000b2c82 LAB_1000b2c82
+1000b2c70  LEA RSI,[RBX + 0xd]
+1000b2c74  LEA RDI,[0x10040abe4]   ; -> 10040abe4 s_NetDiscoveryAgent::HandleTimeout_10040abe4
+1000b2c7b  XOR EAX,EAX
+1000b2c7d  CALL 0x1000272e8   ; -> 1000272e8 TraceSimple
+1000b2c82  TEST R14,R14
+1000b2c85  JZ 0x1000b2c99   ; -> 1000b2c99 LAB_1000b2c99
+1000b2c87  LEA RSI,[R14 + 0xd]
+1000b2c8b  LEA RDI,[0x10040ac3c]   ; -> 10040ac3c s_NetDiscoveryAgent::HandleTimeout_10040ac3c
+1000b2c92  XOR EAX,EAX
+1000b2c94  CALL 0x1000272e8   ; -> 1000272e8 TraceSimple
+1000b2c99  TEST R12,R12
+1000b2c9c  JZ 0x1000b2cb1   ; -> 1000b2cb1 LAB_1000b2cb1
+1000b2c9e  LEA RSI,[R12 + 0xd]
+1000b2ca3  LEA RDI,[0x10040ac91]   ; -> 10040ac91 s_NetDiscoveryAgent::HandleTimeout_10040ac91
+1000b2caa  XOR EAX,EAX
+1000b2cac  CALL 0x1000272e8   ; -> 1000272e8 TraceSimple
+1000b2cb1  MOV RAX,qword ptr [RBP + -0x90]   ; -> Stack[-0x98]
+1000b2cb8  TEST RAX,RAX
+1000b2cbb  JZ 0x1000b2ccf   ; -> 1000b2ccf LAB_1000b2ccf
+1000b2cbd  LEA RSI,[RAX + 0xd]
+1000b2cc1  LEA RDI,[0x10040ace6]   ; -> 10040ace6 s_NetDiscoveryAgent::HandleTimeout_10040ace6
+1000b2cc8  XOR EAX,EAX
+1000b2cca  CALL 0x1000272e8   ; -> 1000272e8 TraceSimple
+1000b2ccf  TEST R13,R13
+1000b2cd2  JZ 0x1000b2ce6   ; -> 1000b2ce6 LAB_1000b2ce6
+1000b2cd4  LEA RSI,[R13 + 0xd]
+1000b2cd8  LEA RDI,[0x10040ad45]   ; -> 10040ad45 s_NetDiscoveryAgent::HandleTimeout_10040ad45
+1000b2cdf  XOR EAX,EAX
+1000b2ce1  CALL 0x10002746c   ; -> 10002746c TraceAlways
+1000b2ce6  XORPS XMM0,XMM0
+1000b2ce9  MOVAPS xmmword ptr [RBP + -0x80],XMM0   ; -> Stack[-0x88]
+1000b2ced  XOR EAX,EAX
+1000b2cef  MOV qword ptr [RBP + -0x70],RAX   ; -> Stack[-0x78]
+1000b2cf3  MOV qword ptr [RBP + -0x50],RAX   ; -> Stack[-0x58]
+1000b2cf7  MOVAPS xmmword ptr [RBP + -0x60],XMM0   ; -> Stack[-0x68]
+1000b2cfb  TEST RBX,RBX
+1000b2cfe  JZ 0x1000b2da1   ; -> 1000b2da1 LAB_1000b2da1
+1000b2d04  MOV RDI,RBX
+1000b2d07  CALL 0x1000b3c62   ; -> 1000b3c62 HToN
+1000b2d0c  MOV EAX,dword ptr [RBX + 0x120]
+1000b2d12  MOV ECX,dword ptr [RBP + -0x94]   ; -> Stack[-0x9c]
+1000b2d18  BSWAP ECX
+1000b2d1a  CMP EAX,ECX
+1000b2d1c  JNZ 0x1000b2d30   ; -> 1000b2d30 LAB_1000b2d30
+1000b2d1e  MOV ECX,dword ptr [RBX + 0x11a]
+1000b2d24  MOV dword ptr [RBX + 0x120],ECX
+1000b2d2a  MOV dword ptr [RBX + 0x11a],EAX
+1000b2d30  TEST byte ptr [RBX + 0x10d],0x4
+1000b2d37  JNZ 0x1000b2dc8   ; -> 1000b2dc8 LAB_1000b2dc8
+1000b2d3d  MOV RDI,RBX
+1000b2d40  JMP 0x1000b2f61   ; -> 1000b2f61 LAB_1000b2f61
+1000b2d45  LEA RDI,[0x10040ab9f]   ; -> 10040ab9f s_NetDiscoveryAgent::HandleTimeout_10040ab9f
+1000b2d4c  XOR EAX,EAX
+1000b2d4e  CALL 0x100027164   ; -> 100027164 TraceCritical
+1000b2d53  TEST RBX,RBX
+1000b2d56  JZ 0x1000b2d60   ; -> 1000b2d60 LAB_1000b2d60
+1000b2d58  MOV RDI,RBX
+1000b2d5b  CALL 0x1003b6b48   ; -> 1003b6b48 operator.delete
+1000b2d60  TEST R14,R14
+1000b2d63  JZ 0x1000b2d6d   ; -> 1000b2d6d LAB_1000b2d6d
+1000b2d65  MOV RDI,R14
+1000b2d68  CALL 0x1003b6b48   ; -> 1003b6b48 operator.delete
+1000b2d6d  TEST R12,R12
+1000b2d70  JZ 0x1000b2d7a   ; -> 1000b2d7a LAB_1000b2d7a
+1000b2d72  MOV RDI,R12
+1000b2d75  CALL 0x1003b6b48   ; -> 1003b6b48 operator.delete
+1000b2d7a  MOV RDI,qword ptr [RBP + -0x90]   ; -> Stack[-0x98]
+1000b2d81  TEST RDI,RDI
+1000b2d84  JZ 0x1000b2d8b   ; -> 1000b2d8b LAB_1000b2d8b
+1000b2d86  CALL 0x1003b6b48   ; -> 1003b6b48 operator.delete
+1000b2d8b  TEST R13,R13
+1000b2d8e  JZ 0x1000b2d98   ; -> 1000b2d98 LAB_1000b2d98
+1000b2d90  MOV RDI,R13
+1000b2d93  CALL 0x1003b6b48   ; -> 1003b6b48 operator.delete
+1000b2d98  MOV EBX,dword ptr [R15 + 0x8]
+1000b2d9c  JMP 0x1000b368f   ; -> 1000b368f LAB_1000b368f
+1000b2da1  TEST R14,R14
+1000b2da4  JZ 0x1000b2f3e   ; -> 1000b2f3e LAB_1000b2f3e
+1000b2daa  MOV RDI,R14
+1000b2dad  CALL 0x1000b3c62   ; -> 1000b3c62 HToN
+1000b2db2  TEST byte ptr [R14 + 0x10d],0x4
+1000b2dba  JNZ 0x1000b2f6b   ; -> 1000b2f6b LAB_1000b2f6b
+1000b2dc0  MOV RDI,R14
+1000b2dc3  JMP 0x1000b2f61   ; -> 1000b2f61 LAB_1000b2f61
+1000b2dc8  LEA RSI,[RBX + 0xd]
+1000b2dcc  LEA RDI,[RBP + -0x80]   ; -> Stack[-0x88]
+1000b2dd0  CALL 0x1003b6a0a   ; -> 1003b6a0a assign
+1000b2dd5  LEA R14,[RBP + -0x7f]   ; -> Stack[-0x87]
+1000b2dd9  MOVZX EAX,byte ptr [R14 + -0x1]   ; -> Stack[-0x88]
+1000b2dde  MOV RDX,RAX
+1000b2de1  SHR RDX,0x1
+1000b2de4  MOV CL,0x1
+1000b2de6  AND CL,AL
+1000b2de8  MOV RAX,qword ptr [R14 + 0xf]   ; -> Stack[-0x78]
+1000b2dec  CMOVZ RAX,R14
+1000b2df0  TEST CL,CL
+1000b2df2  CMOVNZ RDX,qword ptr [R14 + 0x7]   ; -> Stack[-0x80]
+1000b2df7  TEST RDX,RDX
+1000b2dfa  JLE 0x1000b2ee9   ; -> 1000b2ee9 LAB_1000b2ee9
+1000b2e00  LEA RCX,[RAX + RDX*0x1]
+1000b2e04  XOR ESI,ESI
+1000b2e06  MOV RDI,RDX
+1000b2e09  ADD RDI,RSI
+1000b2e0c  JZ 0x1000b2ee9   ; -> 1000b2ee9 LAB_1000b2ee9
+1000b2e12  CMP byte ptr [RCX + RSI*0x1 + -0x1],0x2e
+1000b2e17  LEA RSI,[RSI + -0x1]
+1000b2e1b  JNZ 0x1000b2e06   ; -> 1000b2e06 LAB_1000b2e06
+1000b2e1d  TEST RSI,RSI
+1000b2e20  JZ 0x1000b2ee9   ; -> 1000b2ee9 LAB_1000b2ee9
+1000b2e26  ADD RCX,RSI
+1000b2e29  SUB RCX,RAX
+1000b2e2c  CMP RCX,-0x1
+1000b2e30  JZ 0x1000b2ee9   ; -> 1000b2ee9 LAB_1000b2ee9
+1000b2e36  LEA RDI,[RBP + -0xb0]   ; -> Stack[-0xb8]
+1000b2e3d  LEA RSI,[RBP + -0x80]   ; -> Stack[-0x88]
+1000b2e41  XOR EDX,EDX
+1000b2e43  MOV R8,RSI
+1000b2e46  CALL 0x1003b6a40   ; -> 1003b6a40 string
+1000b2e4b  LEA RDI,[RBP + -0x80]   ; -> Stack[-0x88]
+1000b2e4f  LEA RSI,[RBP + -0xb0]   ; -> Stack[-0xb8]
+1000b2e56  CALL 0x1003b6a4c   ; -> 1003b6a4c operator=
+1000b2e5b  LEA RDI,[RBP + -0xb0]   ; -> Stack[-0xb8]
+1000b2e62  CALL 0x1003b6a46   ; -> 1003b6a46 ~string
+1000b2e67  MOVZX ECX,byte ptr [RBP + -0x80]   ; -> Stack[-0x88]
+1000b2e6b  MOV RAX,RCX
+1000b2e6e  SHR RAX,0x1
+1000b2e71  MOV DL,0x1
+1000b2e73  AND DL,CL
+1000b2e75  CMOVNZ RAX,qword ptr [RBP + -0x78]   ; -> Stack[-0x80]
+1000b2e7a  TEST DL,DL
+1000b2e7c  CMOVNZ R14,qword ptr [RBP + -0x70]   ; -> Stack[-0x78]
+1000b2e81  TEST RAX,RAX
+1000b2e84  JLE 0x1000b2ee9   ; -> 1000b2ee9 LAB_1000b2ee9
+1000b2e86  LEA RDX,[R14 + RAX*0x1]
+1000b2e8a  XOR ECX,ECX
+1000b2e8c  MOV RSI,RAX
+1000b2e8f  ADD RSI,RCX
+1000b2e92  JZ 0x1000b2ee9   ; -> 1000b2ee9 LAB_1000b2ee9
+1000b2e94  CMP byte ptr [RDX + RCX*0x1 + -0x1],0x2e
+1000b2e99  LEA RCX,[RCX + -0x1]
+1000b2e9d  JNZ 0x1000b2e8c   ; -> 1000b2e8c LAB_1000b2e8c
+1000b2e9f  TEST RCX,RCX
+1000b2ea2  JZ 0x1000b2ee9   ; -> 1000b2ee9 LAB_1000b2ee9
+1000b2ea4  ADD RDX,RCX
+1000b2ea7  SUB RDX,R14
+1000b2eaa  CMP RDX,-0x1
+1000b2eae  JZ 0x1000b2ee9   ; -> 1000b2ee9 LAB_1000b2ee9
+1000b2eb0  INC RDX
+1000b2eb3  LEA RDI,[RBP + -0x1f8]   ; -> Stack[-0x200]
+1000b2eba  LEA RSI,[RBP + -0x80]   ; -> Stack[-0x88]
+1000b2ebe  MOV RCX,-0x1
+1000b2ec5  MOV R8,RSI
+1000b2ec8  CALL 0x1003b6a40   ; -> 1003b6a40 string
+1000b2ecd  LEA RDI,[RBP + -0x80]   ; -> Stack[-0x88]
+1000b2ed1  LEA RSI,[RBP + -0x1f8]   ; -> Stack[-0x200]
+1000b2ed8  CALL 0x1003b6a4c   ; -> 1003b6a4c operator=
+1000b2edd  LEA RDI,[RBP + -0x1f8]   ; -> Stack[-0x200]
+1000b2ee4  CALL 0x1003b6a46   ; -> 1003b6a46 ~string
+1000b2ee9  LEA RDI,[RBP + -0x1e0]   ; -> Stack[-0x1e8]
+1000b2ef0  LEA RSI,[RBP + -0x80]   ; -> Stack[-0x88]
+1000b2ef4  CALL 0x10002015c   ; -> 10002015c ToLower
+1000b2ef9  LEA RDI,[RBP + -0x80]   ; -> Stack[-0x88]
+1000b2efd  LEA RSI,[RBP + -0x1e0]   ; -> Stack[-0x1e8]
+1000b2f04  CALL 0x1003b6a4c   ; -> 1003b6a4c operator=
+1000b2f09  LEA RDI,[RBP + -0x1e0]   ; -> Stack[-0x1e8]
+1000b2f10  CALL 0x1003b6a46   ; -> 1003b6a46 ~string
+1000b2f15  LEA RSI,[RBX + 0x11a]
+1000b2f1c  MOV RAX,qword ptr [RBP + -0x58]   ; -> Stack[-0x60]
+1000b2f20  MOV RCX,qword ptr [RBP + -0x50]   ; -> Stack[-0x58]
+1000b2f24  CMP RAX,RCX
+1000b2f27  JZ 0x1000b300b   ; -> 1000b300b LAB_1000b300b
+1000b2f2d  MOV EDX,dword ptr [RSI]
+1000b2f2f  MOV dword ptr [RAX],EDX
+1000b2f31  ADD RAX,0x4
+1000b2f35  MOV qword ptr [RBP + -0x58],RAX   ; -> Stack[-0x60]
+1000b2f39  JMP 0x1000b301c   ; -> 1000b301c LAB_1000b301c
+1000b2f3e  TEST R12,R12
+1000b2f41  JZ 0x1000b305b   ; -> 1000b305b LAB_1000b305b
+1000b2f47  MOV RDI,R12
+1000b2f4a  CALL 0x1000b3cc6   ; -> 1000b3cc6 HToN
+1000b2f4f  TEST byte ptr [R12 + 0x10d],0x4
+1000b2f58  JNZ 0x1000b312b   ; -> 1000b312b LAB_1000b312b
+1000b2f5e  MOV RDI,R12
+1000b2f61  CALL 0x1003b6b48   ; -> 1003b6b48 operator.delete
+1000b2f66  JMP 0x1000b35c6   ; -> 1000b35c6 LAB_1000b35c6
+1000b2f6b  LEA RBX,[R14 + 0xd]
+1000b2f6f  XORPS XMM0,XMM0
+1000b2f72  LEA R14,[RBP + -0x150]   ; -> Stack[-0x158]
+1000b2f79  MOVAPS xmmword ptr [R14],XMM0   ; -> Stack[-0x158]
+1000b2f7d  MOV qword ptr [R14 + 0x10],0x0   ; -> Stack[-0x148]
+1000b2f85  MOV RDI,RBX
+1000b2f88  CALL 0x1003b70fa   ; -> 1003b70fa _strlen
+1000b2f8d  MOV RDI,R14
+1000b2f90  MOV RSI,RBX
+1000b2f93  MOV RDX,RAX
+1000b2f96  CALL 0x1003b69e6   ; -> 1003b69e6 __init
+1000b2f9b  LEA RDI,[RBP + -0x1c8]   ; -> Stack[-0x1d0]
+1000b2fa2  LEA RSI,[RBP + -0x150]   ; -> Stack[-0x158]
+1000b2fa9  CALL 0x10002015c   ; -> 10002015c ToLower
+1000b2fae  LEA RDI,[RBP + -0x80]   ; -> Stack[-0x88]
+1000b2fb2  LEA RSI,[RBP + -0x1c8]   ; -> Stack[-0x1d0]
+1000b2fb9  CALL 0x1003b6a4c   ; -> 1003b6a4c operator=
+1000b2fbe  LEA RDI,[RBP + -0x1c8]   ; -> Stack[-0x1d0]
+1000b2fc5  CALL 0x1003b6a46   ; -> 1003b6a46 ~string
+1000b2fca  LEA RDI,[RBP + -0x150]   ; -> Stack[-0x158]
+1000b2fd1  CALL 0x1003b6a46   ; -> 1003b6a46 ~string
+1000b2fd6  MOV RBX,qword ptr [RBP + -0xb8]   ; -> Stack[-0xc0]
+1000b2fdd  MOV EDX,dword ptr [RBX + 0x11a]
+1000b2fe3  BSWAP EDX
+1000b2fe5  MOV dword ptr [RBP + -0xb0],EDX   ; -> Stack[-0xb8]
+1000b2feb  MOV RAX,qword ptr [RBP + -0x58]   ; -> Stack[-0x60]
+1000b2fef  MOV RCX,qword ptr [RBP + -0x50]   ; -> Stack[-0x58]
+1000b2ff3  CMP RAX,RCX
+1000b2ff6  JZ 0x1000b31c7   ; -> 1000b31c7 LAB_1000b31c7
+1000b2ffc  MOV dword ptr [RAX],EDX
+1000b2ffe  ADD RAX,0x4
+1000b3002  MOV qword ptr [RBP + -0x58],RAX   ; -> Stack[-0x60]
+1000b3006  JMP 0x1000b31df   ; -> 1000b31df LAB_1000b31df
+1000b300b  LEA RDI,[RBP + -0x60]   ; -> Stack[-0x68]
+1000b300f  CALL 0x1000a9590   ; -> 1000a9590 __push_back_slow_path<unsigned_int_const>
+1000b3014  MOV RAX,qword ptr [RBP + -0x58]   ; -> Stack[-0x60]
+1000b3018  MOV RCX,qword ptr [RBP + -0x50]   ; -> Stack[-0x58]
+1000b301c  LEA RSI,[RBX + 0x120]
+1000b3023  CMP RAX,RCX
+1000b3026  JZ 0x1000b3036   ; -> 1000b3036 LAB_1000b3036
+1000b3028  MOV ECX,dword ptr [RSI]
+1000b302a  MOV dword ptr [RAX],ECX
+1000b302c  ADD RAX,0x4
+1000b3030  MOV qword ptr [RBP + -0x58],RAX   ; -> Stack[-0x60]
+1000b3034  JMP 0x1000b303f   ; -> 1000b303f LAB_1000b303f
+1000b3036  LEA RDI,[RBP + -0x60]   ; -> Stack[-0x68]
+1000b303a  CALL 0x1000a9590   ; -> 1000a9590 __push_back_slow_path<unsigned_int_const>
+1000b303f  MOV RDI,qword ptr [R15 + 0x128]
+1000b3046  MOV RSI,RBX
+1000b3049  CALL 0x1000adb3e   ; -> 1000adb3e AddDiscoveryInfo
+1000b304e  JMP 0x1000b35c6   ; -> 1000b35c6 LAB_1000b35c6
+1000b3053  MOV ESI,dword ptr [RBP + -0x80]   ; -> Stack[-0x88]
+1000b3056  JMP 0x1000b2bfe   ; -> 1000b2bfe LAB_1000b2bfe
+1000b305b  MOV RBX,qword ptr [RBP + -0x90]   ; -> Stack[-0x98]
+1000b3062  TEST RBX,RBX
+1000b3065  JZ 0x1000b3234   ; -> 1000b3234 LAB_1000b3234
+1000b306b  MOV RDI,RBX
+1000b306e  CALL 0x1000b3c62   ; -> 1000b3c62 HToN
+1000b3073  MOV EAX,dword ptr [RBP + -0x94]   ; -> Stack[-0x9c]
+1000b3079  MOV dword ptr [RBX + 0x11a],EAX
+1000b307f  MOV dword ptr [RBX + 0x120],EAX
+1000b3085  TEST byte ptr [RBX + 0x10d],0x4
+1000b308c  JZ 0x1000b2d3d   ; -> 1000b2d3d LAB_1000b2d3d
+1000b3092  LEA R12,[RBX + 0xd]
+1000b3096  XORPS XMM0,XMM0
+1000b3099  LEA R14,[RBP + -0x110]   ; -> Stack[-0x118]
+1000b30a0  MOVAPS xmmword ptr [R14],XMM0   ; -> Stack[-0x118]
+1000b30a4  MOV qword ptr [R14 + 0x10],0x0   ; -> Stack[-0x108]
+1000b30ac  MOV RDI,R12
+1000b30af  CALL 0x1003b70fa   ; -> 1003b70fa _strlen
+1000b30b4  MOV RDI,R14
+1000b30b7  MOV RSI,R12
+1000b30ba  MOV RDX,RAX
+1000b30bd  CALL 0x1003b69e6   ; -> 1003b69e6 __init
+1000b30c2  LEA RDI,[RBP + -0x198]   ; -> Stack[-0x1a0]
+1000b30c9  LEA RSI,[RBP + -0x110]   ; -> Stack[-0x118]
+1000b30d0  CALL 0x10002015c   ; -> 10002015c ToLower
+1000b30d5  LEA RDI,[RBP + -0x80]   ; -> Stack[-0x88]
+1000b30d9  LEA RSI,[RBP + -0x198]   ; -> Stack[-0x1a0]
+1000b30e0  CALL 0x1003b6a4c   ; -> 1003b6a4c operator=
+1000b30e5  LEA RDI,[RBP + -0x198]   ; -> Stack[-0x1a0]
+1000b30ec  CALL 0x1003b6a46   ; -> 1003b6a46 ~string
+1000b30f1  LEA RDI,[RBP + -0x110]   ; -> Stack[-0x118]
+1000b30f8  CALL 0x1003b6a46   ; -> 1003b6a46 ~string
+1000b30fd  MOV EDX,dword ptr [RBX + 0x11a]
+1000b3103  BSWAP EDX
+1000b3105  MOV dword ptr [RBP + -0xb0],EDX   ; -> Stack[-0xb8]
+1000b310b  MOV RAX,qword ptr [RBP + -0x58]   ; -> Stack[-0x60]
+1000b310f  MOV RCX,qword ptr [RBP + -0x50]   ; -> Stack[-0x58]
+1000b3113  CMP RAX,RCX
+1000b3116  JZ 0x1000b348d   ; -> 1000b348d LAB_1000b348d
+1000b311c  MOV dword ptr [RAX],EDX
+1000b311e  ADD RAX,0x4
+1000b3122  MOV qword ptr [RBP + -0x58],RAX   ; -> Stack[-0x60]
+1000b3126  JMP 0x1000b34a5   ; -> 1000b34a5 LAB_1000b34a5
+1000b312b  LEA RBX,[R12 + 0xd]
+1000b3130  XORPS XMM0,XMM0
+1000b3133  LEA R14,[RBP + -0x130]   ; -> Stack[-0x138]
+1000b313a  MOVAPS xmmword ptr [R14],XMM0   ; -> Stack[-0x138]
+1000b313e  MOV qword ptr [R14 + 0x10],0x0   ; -> Stack[-0x128]
+1000b3146  MOV RDI,RBX
+1000b3149  CALL 0x1003b70fa   ; -> 1003b70fa _strlen
+1000b314e  MOV RDI,R14
+1000b3151  MOV RSI,RBX
+1000b3154  MOV RDX,RAX
+1000b3157  CALL 0x1003b69e6   ; -> 1003b69e6 __init
+1000b315c  LEA RDI,[RBP + -0x1b0]   ; -> Stack[-0x1b8]
+1000b3163  LEA RSI,[RBP + -0x130]   ; -> Stack[-0x138]
+1000b316a  CALL 0x10002015c   ; -> 10002015c ToLower
+1000b316f  LEA RDI,[RBP + -0x80]   ; -> Stack[-0x88]
+1000b3173  LEA RSI,[RBP + -0x1b0]   ; -> Stack[-0x1b8]
+1000b317a  CALL 0x1003b6a4c   ; -> 1003b6a4c operator=
+1000b317f  LEA RDI,[RBP + -0x1b0]   ; -> Stack[-0x1b8]
+1000b3186  CALL 0x1003b6a46   ; -> 1003b6a46 ~string
+1000b318b  LEA RDI,[RBP + -0x130]   ; -> Stack[-0x138]
+1000b3192  CALL 0x1003b6a46   ; -> 1003b6a46 ~string
+1000b3197  MOV EDX,dword ptr [R12 + 0x11a]
+1000b319f  BSWAP EDX
+1000b31a1  MOV dword ptr [RBP + -0xb0],EDX   ; -> Stack[-0xb8]
+1000b31a7  MOV RAX,qword ptr [RBP + -0x58]   ; -> Stack[-0x60]
+1000b31ab  MOV RCX,qword ptr [RBP + -0x50]   ; -> Stack[-0x58]
+1000b31af  CMP RAX,RCX
+1000b31b2  JZ 0x1000b3398   ; -> 1000b3398 LAB_1000b3398
+1000b31b8  MOV dword ptr [RAX],EDX
+1000b31ba  ADD RAX,0x4
+1000b31be  MOV qword ptr [RBP + -0x58],RAX   ; -> Stack[-0x60]
+1000b31c2  JMP 0x1000b33b0   ; -> 1000b33b0 LAB_1000b33b0
+1000b31c7  LEA RDI,[RBP + -0x60]   ; -> Stack[-0x68]
+1000b31cb  LEA RSI,[RBP + -0xb0]   ; -> Stack[-0xb8]
+1000b31d2  CALL 0x1000a9590   ; -> 1000a9590 __push_back_slow_path<unsigned_int_const>
+1000b31d7  MOV RAX,qword ptr [RBP + -0x58]   ; -> Stack[-0x60]
+1000b31db  MOV RCX,qword ptr [RBP + -0x50]   ; -> Stack[-0x58]
+1000b31df  MOV EDX,dword ptr [RBX + 0x120]
+1000b31e5  BSWAP EDX
+1000b31e7  MOV dword ptr [RBP + -0xb0],EDX   ; -> Stack[-0xb8]
+1000b31ed  CMP RAX,RCX
+1000b31f0  JZ 0x1000b31fe   ; -> 1000b31fe LAB_1000b31fe
+1000b31f2  MOV dword ptr [RAX],EDX
+1000b31f4  ADD RAX,0x4
+1000b31f8  MOV qword ptr [RBP + -0x58],RAX   ; -> Stack[-0x60]
+1000b31fc  JMP 0x1000b320e   ; -> 1000b320e LAB_1000b320e
+1000b31fe  LEA RDI,[RBP + -0x60]   ; -> Stack[-0x68]
+1000b3202  LEA RSI,[RBP + -0xb0]   ; -> Stack[-0xb8]
+1000b3209  CALL 0x1000a9590   ; -> 1000a9590 __push_back_slow_path<unsigned_int_const>
+1000b320e  MOV EAX,dword ptr [RBP + -0x94]   ; -> Stack[-0x9c]
+1000b3214  MOV dword ptr [RBX + 0x11a],EAX
+1000b321a  MOV dword ptr [RBX + 0x120],EAX
+1000b3220  MOV RDI,qword ptr [R15 + 0x130]
+1000b3227  MOV RSI,RBX
+1000b322a  CALL 0x10004b71e   ; -> 10004b71e AddDiscoveryInfo
+1000b322f  JMP 0x1000b35c6   ; -> 1000b35c6 LAB_1000b35c6
+1000b3234  TEST R13,R13
+1000b3237  JZ 0x1000b35c6   ; -> 1000b35c6 LAB_1000b35c6
+1000b323d  MOV RDI,R13
+1000b3240  CALL 0x1000b3d56   ; -> 1000b3d56 HToN
+1000b3245  MOV EDI,dword ptr [R13 + 0x11a]
+1000b324c  BSWAP EDI
+1000b324e  LEA RSI,[RBP + -0x40]   ; -> Stack[-0x48]
+1000b3252  MOV EDX,0x10
+1000b3257  CALL 0x100017f82   ; -> 100017f82 ConvertAddressNumToDot
+1000b325c  LEA RDI,[0x10040ad9e]   ; -> 10040ad9e s_IP1=%s_10040ad9e
+1000b3263  LEA RSI,[RBP + -0x40]   ; -> Stack[-0x48]
+1000b3267  XOR EAX,EAX
+1000b3269  CALL 0x10002746c   ; -> 10002746c TraceAlways
+1000b326e  MOV EDI,dword ptr [R13 + 0x120]
+1000b3275  BSWAP EDI
+1000b3277  LEA RSI,[RBP + -0x40]   ; -> Stack[-0x48]
+1000b327b  MOV EDX,0x10
+1000b3280  CALL 0x100017f82   ; -> 100017f82 ConvertAddressNumToDot
+1000b3285  LEA RDI,[0x10040ada5]   ; -> 10040ada5 s_IP2=%s_10040ada5
+1000b328c  LEA RSI,[RBP + -0x40]   ; -> Stack[-0x48]
+1000b3290  XOR EAX,EAX
+1000b3292  CALL 0x10002746c   ; -> 10002746c TraceAlways
+1000b3297  MOV EDI,dword ptr [R13 + 0x126]
+1000b329e  BSWAP EDI
+1000b32a0  LEA RSI,[RBP + -0x40]   ; -> Stack[-0x48]
+1000b32a4  MOV EDX,0x10
+1000b32a9  CALL 0x100017f82   ; -> 100017f82 ConvertAddressNumToDot
+1000b32ae  LEA RDI,[0x10040adac]   ; -> 10040adac s_IP3=%s_10040adac
+1000b32b5  LEA RSI,[RBP + -0x40]   ; -> Stack[-0x48]
+1000b32b9  XOR EAX,EAX
+1000b32bb  CALL 0x10002746c   ; -> 10002746c TraceAlways
+1000b32c0  CMP byte ptr [R13 + 0x115],0x4
+1000b32c8  JNZ 0x1000b32f3   ; -> 1000b32f3 LAB_1000b32f3
+1000b32ca  MOV EDI,dword ptr [R13 + 0x12c]
+1000b32d1  BSWAP EDI
+1000b32d3  LEA RSI,[RBP + -0x40]   ; -> Stack[-0x48]
+1000b32d7  MOV EDX,0x10
+1000b32dc  CALL 0x100017f82   ; -> 100017f82 ConvertAddressNumToDot
+1000b32e1  LEA RDI,[0x10040adb3]   ; -> 10040adb3 s_IP4=%s_10040adb3
+1000b32e8  LEA RSI,[RBP + -0x40]   ; -> Stack[-0x48]
+1000b32ec  XOR EAX,EAX
+1000b32ee  CALL 0x10002746c   ; -> 10002746c TraceAlways
+1000b32f3  CMP byte ptr [R13 + 0xd],0x0
+1000b32f8  JZ 0x1000b34e8   ; -> 1000b34e8 LAB_1000b34e8
+1000b32fe  LEA R12,[R13 + 0xd]
+1000b3302  XORPS XMM0,XMM0
+1000b3305  LEA R14,[RBP + -0xf0]   ; -> Stack[-0xf8]
+1000b330c  MOVAPS xmmword ptr [R14],XMM0   ; -> Stack[-0xf8]
+1000b3310  MOV qword ptr [R14 + 0x10],0x0   ; -> Stack[-0xe8]
+1000b3318  MOV RDI,R12
+1000b331b  CALL 0x1003b70fa   ; -> 1003b70fa _strlen
+1000b3320  MOV RDI,R14
+1000b3323  MOV RSI,R12
+1000b3326  MOV RDX,RAX
+1000b3329  CALL 0x1003b69e6   ; -> 1003b69e6 __init
+1000b332e  LEA RDI,[RBP + -0x180]   ; -> Stack[-0x188]
+1000b3335  LEA RSI,[RBP + -0xf0]   ; -> Stack[-0xf8]
+1000b333c  CALL 0x10002015c   ; -> 10002015c ToLower
+1000b3341  LEA RDI,[RBP + -0x80]   ; -> Stack[-0x88]
+1000b3345  LEA RSI,[RBP + -0x180]   ; -> Stack[-0x188]
+1000b334c  CALL 0x1003b6a4c   ; -> 1003b6a4c operator=
+1000b3351  LEA RDI,[RBP + -0x180]   ; -> Stack[-0x188]
+1000b3358  CALL 0x1003b6a46   ; -> 1003b6a46 ~string
+1000b335d  LEA RDI,[RBP + -0xf0]   ; -> Stack[-0xf8]
+1000b3364  CALL 0x1003b6a46   ; -> 1003b6a46 ~string
+1000b3369  MOV EDX,dword ptr [R13 + 0x11a]
+1000b3370  BSWAP EDX
+1000b3372  MOV dword ptr [RBP + -0xb0],EDX   ; -> Stack[-0xb8]
+1000b3378  MOV RAX,qword ptr [RBP + -0x58]   ; -> Stack[-0x60]
+1000b337c  MOV RCX,qword ptr [RBP + -0x50]   ; -> Stack[-0x58]
+1000b3380  CMP RAX,RCX
+1000b3383  JZ 0x1000b34f8   ; -> 1000b34f8 LAB_1000b34f8
+1000b3389  MOV dword ptr [RAX],EDX
+1000b338b  ADD RAX,0x4
+1000b338f  MOV qword ptr [RBP + -0x58],RAX   ; -> Stack[-0x60]
+1000b3393  JMP 0x1000b3510   ; -> 1000b3510 LAB_1000b3510
+1000b3398  LEA RDI,[RBP + -0x60]   ; -> Stack[-0x68]
+1000b339c  LEA RSI,[RBP + -0xb0]   ; -> Stack[-0xb8]
+1000b33a3  CALL 0x1000a9590   ; -> 1000a9590 __push_back_slow_path<unsigned_int_const>
+1000b33a8  MOV RAX,qword ptr [RBP + -0x58]   ; -> Stack[-0x60]
+1000b33ac  MOV RCX,qword ptr [RBP + -0x50]   ; -> Stack[-0x58]
+1000b33b0  MOV EDX,dword ptr [R12 + 0x120]
+1000b33b8  BSWAP EDX
+1000b33ba  MOV dword ptr [RBP + -0xb0],EDX   ; -> Stack[-0xb8]
+1000b33c0  CMP RAX,RCX
+1000b33c3  JZ 0x1000b33d1   ; -> 1000b33d1 LAB_1000b33d1
+1000b33c5  MOV dword ptr [RAX],EDX
+1000b33c7  ADD RAX,0x4
+1000b33cb  MOV qword ptr [RBP + -0x58],RAX   ; -> Stack[-0x60]
+1000b33cf  JMP 0x1000b33e9   ; -> 1000b33e9 LAB_1000b33e9
+1000b33d1  LEA RDI,[RBP + -0x60]   ; -> Stack[-0x68]
+1000b33d5  LEA RSI,[RBP + -0xb0]   ; -> Stack[-0xb8]
+1000b33dc  CALL 0x1000a9590   ; -> 1000a9590 __push_back_slow_path<unsigned_int_const>
+1000b33e1  MOV RAX,qword ptr [RBP + -0x58]   ; -> Stack[-0x60]
+1000b33e5  MOV RCX,qword ptr [RBP + -0x50]   ; -> Stack[-0x58]
+1000b33e9  MOV EDX,dword ptr [R12 + 0x126]
+1000b33f1  BSWAP EDX
+1000b33f3  MOV dword ptr [RBP + -0xb0],EDX   ; -> Stack[-0xb8]
+1000b33f9  CMP RAX,RCX
+1000b33fc  JZ 0x1000b340a   ; -> 1000b340a LAB_1000b340a
+1000b33fe  MOV dword ptr [RAX],EDX
+1000b3400  ADD RAX,0x4
+1000b3404  MOV qword ptr [RBP + -0x58],RAX   ; -> Stack[-0x60]
+1000b3408  JMP 0x1000b3422   ; -> 1000b3422 LAB_1000b3422
+1000b340a  LEA RDI,[RBP + -0x60]   ; -> Stack[-0x68]
+1000b340e  LEA RSI,[RBP + -0xb0]   ; -> Stack[-0xb8]
+1000b3415  CALL 0x1000a9590   ; -> 1000a9590 __push_back_slow_path<unsigned_int_const>
+1000b341a  MOV RAX,qword ptr [RBP + -0x58]   ; -> Stack[-0x60]
+1000b341e  MOV RCX,qword ptr [RBP + -0x50]   ; -> Stack[-0x58]
+1000b3422  MOV EDX,dword ptr [R12 + 0x12c]
+1000b342a  BSWAP EDX
+1000b342c  MOV dword ptr [RBP + -0xb0],EDX   ; -> Stack[-0xb8]
+1000b3432  CMP RAX,RCX
+1000b3435  JZ 0x1000b3443   ; -> 1000b3443 LAB_1000b3443
+1000b3437  MOV dword ptr [RAX],EDX
+1000b3439  ADD RAX,0x4
+1000b343d  MOV qword ptr [RBP + -0x58],RAX   ; -> Stack[-0x60]
+1000b3441  JMP 0x1000b3453   ; -> 1000b3453 LAB_1000b3453
+1000b3443  LEA RDI,[RBP + -0x60]   ; -> Stack[-0x68]
+1000b3447  LEA RSI,[RBP + -0xb0]   ; -> Stack[-0xb8]
+1000b344e  CALL 0x1000a9590   ; -> 1000a9590 __push_back_slow_path<unsigned_int_const>
+1000b3453  MOV EAX,dword ptr [RBP + -0x94]   ; -> Stack[-0x9c]
+1000b3459  MOV dword ptr [R12 + 0x11a],EAX
+1000b3461  MOV dword ptr [R12 + 0x120],EAX
+1000b3469  MOV dword ptr [R12 + 0x126],EAX
+1000b3471  MOV dword ptr [R12 + 0x12c],EAX
+1000b3479  MOV RDI,qword ptr [R15 + 0x130]
+1000b3480  MOV RSI,R12
+1000b3483  CALL 0x10004b71e   ; -> 10004b71e AddDiscoveryInfo
+1000b3488  JMP 0x1000b35c6   ; -> 1000b35c6 LAB_1000b35c6
+1000b348d  LEA RDI,[RBP + -0x60]   ; -> Stack[-0x68]
+1000b3491  LEA RSI,[RBP + -0xb0]   ; -> Stack[-0xb8]
+1000b3498  CALL 0x1000a9590   ; -> 1000a9590 __push_back_slow_path<unsigned_int_const>
+1000b349d  MOV RAX,qword ptr [RBP + -0x58]   ; -> Stack[-0x60]
+1000b34a1  MOV RCX,qword ptr [RBP + -0x50]   ; -> Stack[-0x58]
+1000b34a5  MOV EDX,dword ptr [RBX + 0x120]
+1000b34ab  BSWAP EDX
+1000b34ad  MOV dword ptr [RBP + -0xb0],EDX   ; -> Stack[-0xb8]
+1000b34b3  CMP RAX,RCX
+1000b34b6  JZ 0x1000b34c4   ; -> 1000b34c4 LAB_1000b34c4
+1000b34b8  MOV dword ptr [RAX],EDX
+1000b34ba  ADD RAX,0x4
+1000b34be  MOV qword ptr [RBP + -0x58],RAX   ; -> Stack[-0x60]
+1000b34c2  JMP 0x1000b34d4   ; -> 1000b34d4 LAB_1000b34d4
+1000b34c4  LEA RDI,[RBP + -0x60]   ; -> Stack[-0x68]
+1000b34c8  LEA RSI,[RBP + -0xb0]   ; -> Stack[-0xb8]
+1000b34cf  CALL 0x1000a9590   ; -> 1000a9590 __push_back_slow_path<unsigned_int_const>
+1000b34d4  MOV RDI,qword ptr [R15 + 0x130]
+1000b34db  MOV RSI,RBX
+1000b34de  CALL 0x10004b71e   ; -> 10004b71e AddDiscoveryInfo
+1000b34e3  JMP 0x1000b35c6   ; -> 1000b35c6 LAB_1000b35c6
+1000b34e8  MOV RDI,R13
+1000b34eb  JMP 0x1000b2f61   ; -> 1000b2f61 LAB_1000b2f61
+1000b34f0  MOV ESI,dword ptr [RBP + -0x80]   ; -> Stack[-0x88]
+1000b34f3  JMP 0x1000b2bc4   ; -> 1000b2bc4 LAB_1000b2bc4
+1000b34f8  LEA RDI,[RBP + -0x60]   ; -> Stack[-0x68]
+1000b34fc  LEA RSI,[RBP + -0xb0]   ; -> Stack[-0xb8]
+1000b3503  CALL 0x1000a9590   ; -> 1000a9590 __push_back_slow_path<unsigned_int_const>
+1000b3508  MOV RAX,qword ptr [RBP + -0x58]   ; -> Stack[-0x60]
+1000b350c  MOV RCX,qword ptr [RBP + -0x50]   ; -> Stack[-0x58]
+1000b3510  MOV EDX,dword ptr [R13 + 0x120]
+1000b3517  BSWAP EDX
+1000b3519  MOV dword ptr [RBP + -0xb0],EDX   ; -> Stack[-0xb8]
+1000b351f  CMP RAX,RCX
+1000b3522  JZ 0x1000b3530   ; -> 1000b3530 LAB_1000b3530
+1000b3524  MOV dword ptr [RAX],EDX
+1000b3526  ADD RAX,0x4
+1000b352a  MOV qword ptr [RBP + -0x58],RAX   ; -> Stack[-0x60]
+1000b352e  JMP 0x1000b3548   ; -> 1000b3548 LAB_1000b3548
+1000b3530  LEA RDI,[RBP + -0x60]   ; -> Stack[-0x68]
+1000b3534  LEA RSI,[RBP + -0xb0]   ; -> Stack[-0xb8]
+1000b353b  CALL 0x1000a9590   ; -> 1000a9590 __push_back_slow_path<unsigned_int_const>
+1000b3540  MOV RAX,qword ptr [RBP + -0x58]   ; -> Stack[-0x60]
+1000b3544  MOV RCX,qword ptr [RBP + -0x50]   ; -> Stack[-0x58]
+1000b3548  MOV EDX,dword ptr [R13 + 0x126]
+1000b354f  BSWAP EDX
+1000b3551  MOV dword ptr [RBP + -0xb0],EDX   ; -> Stack[-0xb8]
+1000b3557  CMP RAX,RCX
+1000b355a  JZ 0x1000b3568   ; -> 1000b3568 LAB_1000b3568
+1000b355c  MOV dword ptr [RAX],EDX
+1000b355e  ADD RAX,0x4
+1000b3562  MOV qword ptr [RBP + -0x58],RAX   ; -> Stack[-0x60]
+1000b3566  JMP 0x1000b3578   ; -> 1000b3578 LAB_1000b3578
+1000b3568  LEA RDI,[RBP + -0x60]   ; -> Stack[-0x68]
+1000b356c  LEA RSI,[RBP + -0xb0]   ; -> Stack[-0xb8]
+1000b3573  CALL 0x1000a9590   ; -> 1000a9590 __push_back_slow_path<unsigned_int_const>
+1000b3578  CMP byte ptr [R13 + 0x115],0x4
+1000b3580  JNZ 0x1000b35b7   ; -> 1000b35b7 LAB_1000b35b7
+1000b3582  MOV EAX,dword ptr [R13 + 0x12c]
+1000b3589  BSWAP EAX
+1000b358b  MOV dword ptr [RBP + -0xb0],EAX   ; -> Stack[-0xb8]
+1000b3591  MOV RCX,qword ptr [RBP + -0x58]   ; -> Stack[-0x60]
+1000b3595  CMP RCX,qword ptr [RBP + -0x50]   ; -> Stack[-0x58]
+1000b3599  JZ 0x1000b35a7   ; -> 1000b35a7 LAB_1000b35a7
+1000b359b  MOV dword ptr [RCX],EAX
+1000b359d  ADD RCX,0x4
+1000b35a1  MOV qword ptr [RBP + -0x58],RCX   ; -> Stack[-0x60]
+1000b35a5  JMP 0x1000b35b7   ; -> 1000b35b7 LAB_1000b35b7
+1000b35a7  LEA RDI,[RBP + -0x60]   ; -> Stack[-0x68]
+1000b35ab  LEA RSI,[RBP + -0xb0]   ; -> Stack[-0xb8]
+1000b35b2  CALL 0x1000a9590   ; -> 1000a9590 __push_back_slow_path<unsigned_int_const>
+1000b35b7  MOV RDI,qword ptr [R15 + 0x138]
+1000b35be  MOV RSI,R13
+1000b35c1  CALL 0x100060d2e   ; -> 100060d2e AddDiscoveryInfo
+1000b35c6  MOVZX EAX,byte ptr [RBP + -0x80]   ; -> Stack[-0x88]
+1000b35ca  MOV RCX,RAX
+1000b35cd  SHR RCX,0x1
+1000b35d0  MOV DL,0x1
+1000b35d2  TEST AL,DL
+1000b35d4  CMOVNZ RCX,qword ptr [RBP + -0x78]   ; -> Stack[-0x80]
+1000b35d9  TEST RCX,RCX
+1000b35dc  JZ 0x1000b3656   ; -> 1000b3656 LAB_1000b3656
+1000b35de  MOV RAX,qword ptr [RBP + -0x58]   ; -> Stack[-0x60]
+1000b35e2  CMP RAX,qword ptr [RBP + -0x60]   ; -> Stack[-0x68]
+1000b35e6  JZ 0x1000b3656   ; -> 1000b3656 LAB_1000b3656
+1000b35e8  LEA RBX,[R15 + 0x250]
+1000b35ef  MOV RDI,RBX
+1000b35f2  CALL 0x10001d3a4   ; -> 10001d3a4 Lock
+1000b35f7  LEA RDI,[RBP + -0x168]   ; -> Stack[-0x170]
+1000b35fe  LEA RSI,[RBP + -0x80]   ; -> Stack[-0x88]
+1000b3602  MOV EDX,0x1
+1000b3607  MOV RCX,-0x1
+1000b360e  MOV R8,RSI
+1000b3611  CALL 0x1003b6a40   ; -> 1003b6a40 string
+1000b3616  LEA RDI,[R15 + 0x238]
+1000b361d  LEA RSI,[RBP + -0x168]   ; -> Stack[-0x170]
+1000b3624  CALL 0x1000b3848   ; -> 1000b3848 operator[]
+1000b3629  LEA RCX,[RBP + -0x60]   ; -> Stack[-0x68]
+1000b362d  CMP RAX,RCX
+1000b3630  JZ 0x1000b3642   ; -> 1000b3642 LAB_1000b3642
+1000b3632  MOV RSI,qword ptr [RBP + -0x60]   ; -> Stack[-0x68]
+1000b3636  MOV RDX,qword ptr [RBP + -0x58]   ; -> Stack[-0x60]
+1000b363a  MOV RDI,RAX
+1000b363d  CALL 0x10008d420   ; -> 10008d420 assign<unsigned_int*>
+1000b3642  LEA RDI,[RBP + -0x168]   ; -> Stack[-0x170]
+1000b3649  CALL 0x1003b6a46   ; -> 1003b6a46 ~string
+1000b364e  MOV RDI,RBX
+1000b3651  CALL 0x10001d406   ; -> 10001d406 Unlock
+1000b3656  MOV EBX,dword ptr [R15 + 0x8]
+1000b365a  MOV RDI,qword ptr [RBP + -0x60]   ; -> Stack[-0x68]
+1000b365e  TEST RDI,RDI
+1000b3661  JZ 0x1000b3686   ; -> 1000b3686 LAB_1000b3686
+1000b3663  MOV RAX,qword ptr [RBP + -0x58]   ; -> Stack[-0x60]
+1000b3667  CMP RAX,RDI
+1000b366a  JZ 0x1000b3681   ; -> 1000b3681 LAB_1000b3681
+
+===== @ 1000b1482 =====
+1000b1482  PUSH RBP
+1000b1483  MOV RBP,RSP
+1000b1486  PUSH R15
+1000b1488  PUSH R14
+1000b148a  PUSH R13
+1000b148c  PUSH R12
+1000b148e  PUSH RBX
+1000b148f  SUB RSP,0x2f8
+1000b1496  MOV RAX,qword ptr [0x1004ce130]   ; -> 1004ce130 PTR____stack_chk_guard_1004ce130
+1000b149d  MOV RAX,qword ptr [RAX]   ; -> 100701268 ___stack_chk_guard
+1000b14a0  MOV qword ptr [RBP + -0x30],RAX   ; -> Stack[-0x38]
+1000b14a4  XOR EAX,EAX
+1000b14a6  MOV dword ptr [RBP + -0x160],EAX   ; -> Stack[-0x168]
+1000b14ac  MOV word ptr [RBP + -0x15c],0x0   ; -> Stack[-0x164]
+1000b14b5  MOV qword ptr [RBP + -0x2f8],RDI   ; -> Stack[-0x300]
+1000b14bc  MOVZX R12D,word ptr [RDI + 0x158]
+1000b14c4  MOV dword ptr [RBP + -0x15a],EAX   ; -> Stack[-0x162]
+1000b14ca  CMP byte ptr [0x10050e6d0],0x0   ; -> 10050e6d0 serviceID
+1000b14d1  JNZ 0x1000b151e   ; -> 1000b151e LAB_1000b151e
+1000b14d3  CALL 0x100018d58   ; -> 100018d58 GetLocalIPAddress
+1000b14d8  MOV R14D,EAX
+1000b14db  XOR EDI,EDI
+1000b14dd  CALL 0x1003b7160   ; -> 1003b7160 _time
+1000b14e2  MOV EDI,EAX
+1000b14e4  CALL 0x1003b70b2   ; -> 1003b70b2 _srandom
+1000b14e9  CALL 0x1003b7010   ; -> 1003b7010 _random
+1000b14ee  MOV RBX,RAX
+1000b14f1  TEST R14D,R14D
+1000b14f4  JNZ 0x1000b14fe   ; -> 1000b14fe LAB_1000b14fe
+1000b14f6  CALL 0x1003b7010   ; -> 1003b7010 _random
+1000b14fb  MOV R14,RAX
+1000b14fe  LEA RDI,[0x10050e6d0]   ; -> 10050e6d0 serviceID
+1000b1505  LEA RDX,[0x10040a903]   ; -> 10040a903 s_%x-%d_10040a903
+1000b150c  MOV ESI,0x1f
+1000b1511  XOR EAX,EAX
+1000b1513  MOV ECX,R14D
+1000b1516  MOV R8D,EBX
+1000b1519  CALL 0x1003b7094   ; -> 1003b7094 _snprintf
+1000b151e  MOV RAX,qword ptr [0x10050e6e8]   ; -> 10050e6e8 DAT_10050e6e8
+1000b1525  MOV qword ptr [RBP + -0x13e],RAX   ; -> Stack[-0x146]
+1000b152c  MOV RAX,qword ptr [0x10050e6e0]   ; -> 10050e6e0 DAT_10050e6e0
+1000b1533  MOV qword ptr [RBP + -0x146],RAX   ; -> Stack[-0x14e]
+1000b153a  MOV RAX,qword ptr [0x10050e6d8]   ; -> 10050e6d8 DAT_10050e6d8
+1000b1541  MOV qword ptr [RBP + -0x14e],RAX   ; -> Stack[-0x156]
+1000b1548  MOV RAX,qword ptr [0x10050e6d0]   ; -> 10050e6d0 serviceID
+1000b154f  MOV qword ptr [RBP + -0x156],RAX   ; -> Stack[-0x15e]
+1000b1556  MOV RAX,0x4d5454454e495244
+1000b1560  MOV qword ptr [RBP + -0x168],RAX   ; -> Stack[-0x170]
+1000b1567  MOV dword ptr [RBP + -0x15a],0x36   ; -> Stack[-0x162]
+1000b1571  XORPS XMM0,XMM0
+1000b1574  LEA RBX,[RBP + -0x270]   ; -> Stack[-0x278]
+1000b157b  MOVAPS xmmword ptr [RBX + 0xf0],XMM0   ; -> Stack[-0x188]
+1000b1582  MOVAPS xmmword ptr [RBX + 0xe0],XMM0   ; -> Stack[-0x198]
+1000b1589  MOVAPS xmmword ptr [RBX + 0xd0],XMM0   ; -> Stack[-0x1a8]
+1000b1590  MOVAPS xmmword ptr [RBX + 0xc0],XMM0   ; -> Stack[-0x1b8]
+1000b1597  MOVAPS xmmword ptr [RBX + 0xb0],XMM0   ; -> Stack[-0x1c8]
+1000b159e  MOVAPS xmmword ptr [RBX + 0xa0],XMM0   ; -> Stack[-0x1d8]
+1000b15a5  MOVAPS xmmword ptr [RBX + 0x90],XMM0   ; -> Stack[-0x1e8]
+1000b15ac  MOVAPS xmmword ptr [RBX + 0x80],XMM0   ; -> Stack[-0x1f8]
+1000b15b3  MOVAPS xmmword ptr [RBX + 0x70],XMM0   ; -> Stack[-0x208]
+1000b15b7  MOVAPS xmmword ptr [RBX + 0x60],XMM0   ; -> Stack[-0x218]
+1000b15bb  MOVAPS xmmword ptr [RBX + 0x50],XMM0   ; -> Stack[-0x228]
+1000b15bf  MOVAPS xmmword ptr [RBX + 0x40],XMM0   ; -> Stack[-0x238]
+1000b15c3  MOVAPS xmmword ptr [RBX + 0x30],XMM0   ; -> Stack[-0x248]
+1000b15c7  MOVAPS xmmword ptr [RBX + 0x20],XMM0   ; -> Stack[-0x258]
+1000b15cb  MOVAPS xmmword ptr [RBX + 0x10],XMM0   ; -> Stack[-0x268]
+1000b15cf  MOVAPS xmmword ptr [RBX],XMM0   ; -> Stack[-0x278]
+1000b15d2  CALL 0x100046b9a   ; -> 100046b9a Instance
+1000b15d7  MOV ESI,0x100
+1000b15dc  MOV RDI,RBX
+1000b15df  CALL 0x10004713c   ; -> 10004713c GetInitiatorName
+1000b15e4  TEST AL,AL
+1000b15e6  JZ 0x1000b1607   ; -> 1000b1607 LAB_1000b1607
+1000b15e8  LEA RBX,[RBP + -0x136]   ; -> Stack[-0x13e]
+1000b15ef  LEA RSI,[RBP + -0x270]   ; -> Stack[-0x278]
+1000b15f6  MOV EDX,0xff
+1000b15fb  MOV RDI,RBX
+1000b15fe  CALL 0x1003b7112   ; -> 1003b7112 _strncpy
+1000b1603  OR byte ptr [RBX + -0x24],0x8   ; -> Stack[-0x162]
+1000b1607  MOV RCX,qword ptr [RBP + -0x2f8]   ; -> Stack[-0x300]
+1000b160e  MOV EAX,dword ptr [RCX + 0x15c]
+1000b1614  INC EAX
+1000b1616  MOV dword ptr [RCX + 0x15c],EAX
+1000b161c  CMP byte ptr [RCX + 0x160],0x0
+1000b1623  JZ 0x1000b176a   ; -> 1000b176a LAB_1000b176a
+1000b1629  MOVSXD RCX,EAX
+1000b162c  IMUL RCX,RCX,-0x77777777
+1000b1633  SHR RCX,0x20
+1000b1637  ADD ECX,EAX
+1000b1639  MOV EDX,ECX
+1000b163b  SHR EDX,0x1f
+1000b163e  SAR ECX,0x4
+1000b1641  ADD ECX,EDX
+1000b1643  IMUL ECX,ECX,0x1e
+1000b1646  CMP EAX,ECX
+1000b1648  JNZ 0x1000b1656   ; -> 1000b1656 LAB_1000b1656
+1000b164a  MOV RDI,qword ptr [RBP + -0x2f8]   ; -> Stack[-0x300]
+1000b1651  CALL 0x1000b10ea   ; -> 1000b10ea ReEnumerateInterfaces
+1000b1656  MOV RAX,qword ptr [RBP + -0x2f8]   ; -> Stack[-0x300]
+1000b165d  MOV RBX,qword ptr [RAX + 0x120]
+1000b1664  LEA R13,[RAX + 0x128]
+1000b166b  CMP RBX,R13
+1000b166e  JZ 0x1000b176a   ; -> 1000b176a LAB_1000b176a
+1000b1674  ROL R12W,0x8
+1000b1679  LEA R14,[RBP + -0x168]   ; -> Stack[-0x170]
+1000b1680  MOV RDI,qword ptr [RBX + 0x28]
+1000b1684  TEST RDI,RDI
+1000b1687  JZ 0x1000b172b   ; -> 1000b172b LAB_1000b172b
+1000b168d  MOV EAX,dword ptr [RBX + 0x20]
+1000b1690  MOV RCX,qword ptr [RBP + -0x2f8]   ; -> Stack[-0x300]
+1000b1697  MOVSXD RCX,dword ptr [RCX + 0x15c]
+1000b169e  IMUL RDX,RCX,0x66666667
+1000b16a5  MOV RSI,RDX
+1000b16a8  SHR RSI,0x3f
+1000b16ac  SHR RDX,0x20
+1000b16b0  SAR EDX,0x2
+1000b16b3  ADD EDX,ESI
+1000b16b5  ADD EDX,EDX
+1000b16b7  LEA R8D,[RDX + RDX*0x4]
+1000b16bb  MOV ESI,dword ptr [RBP + -0x15a]   ; -> Stack[-0x162]
+1000b16c1  MOV EDX,ESI
+1000b16c3  OR EDX,0x1
+1000b16c6  AND ESI,0xfffffffe
+1000b16c9  CMP ECX,R8D
+1000b16cc  CMOVZ ESI,EDX
+1000b16cf  CMP RCX,0x2
+1000b16d3  CMOVL ESI,EDX
+1000b16d6  BSWAP EAX
+1000b16d8  MOV dword ptr [RBP + -0x160],EAX   ; -> Stack[-0x168]
+1000b16de  MOV word ptr [RBP + -0x15c],R12W   ; -> Stack[-0x164]
+1000b16e6  BSWAP ESI
+1000b16e8  MOV dword ptr [RBP + -0x15a],ESI   ; -> Stack[-0x162]
+1000b16ee  MOV EDX,0x132
+1000b16f3  XOR ECX,ECX
+1000b16f5  MOV RSI,R14
+1000b16f8  CALL 0x10001917e   ; -> 10001917e SendBroadcast
+1000b16fd  MOV RAX,qword ptr [RBP + -0x160]   ; -> Stack[-0x168]
+1000b1704  MOV ECX,EAX
+1000b1706  BSWAP ECX
+1000b1708  MOV dword ptr [RBP + -0x160],ECX   ; -> Stack[-0x168]
+1000b170e  SHR RAX,0x20
+1000b1712  ROL AX,0x8
+1000b1716  MOV word ptr [RBP + -0x15c],AX   ; -> Stack[-0x164]
+1000b171d  MOV EAX,dword ptr [RBP + -0x15a]   ; -> Stack[-0x162]
+1000b1723  BSWAP EAX
+1000b1725  MOV dword ptr [RBP + -0x15a],EAX   ; -> Stack[-0x162]
+1000b172b  MOV RCX,qword ptr [RBX + 0x8]
+1000b172f  TEST RCX,RCX
+1000b1732  JZ 0x1000b1741   ; -> 1000b1741 LAB_1000b1741
+1000b1734  MOV RAX,RCX
+1000b1737  MOV RCX,qword ptr [RAX]
+1000b173a  TEST RCX,RCX
+1000b173d  JNZ 0x1000b1734   ; -> 1000b1734 LAB_1000b1734
+1000b173f  JMP 0x1000b175e   ; -> 1000b175e LAB_1000b175e
+1000b1741  MOV RAX,qword ptr [RBX + 0x10]
+1000b1745  CMP qword ptr [RAX],RBX
+1000b1748  JZ 0x1000b175e   ; -> 1000b175e LAB_1000b175e
+1000b174a  ADD RBX,0x10
+1000b174e  MOV RCX,qword ptr [RBX]
+1000b1751  MOV RAX,qword ptr [RCX + 0x10]
+1000b1755  CMP qword ptr [RAX],RCX
+1000b1758  LEA RBX,[RCX + 0x10]
+1000b175c  JNZ 0x1000b174e   ; -> 1000b174e LAB_1000b174e
+1000b175e  CMP RAX,R13
+1000b1761  MOV RBX,RAX
+1000b1764  JNZ 0x1000b1680   ; -> 1000b1680 LAB_1000b1680
+1000b176a  MOV RBX,qword ptr [RBP + -0x2f8]   ; -> Stack[-0x300]
+1000b1771  LEA RDI,[RBX + 0x180]
+1000b1778  MOV qword ptr [RBP + -0x300],RDI   ; -> Stack[-0x308]
+1000b177f  CALL 0x10001d3a4   ; -> 10001d3a4 Lock
+1000b1784  MOV RAX,qword ptr [RBX + 0x168]
+1000b178b  MOV R14,qword ptr [RBX + 0x170]
+1000b1792  SUB R14,RAX
+1000b1795  JZ 0x1000b1926   ; -> 1000b1926 LAB_1000b1926
+1000b179b  MOV RCX,0x6db6db6db6db6db7
+1000b17a5  IMUL R14,RCX
+1000b17a9  MOV RCX,qword ptr [RBP + -0x2f8]   ; -> Stack[-0x300]
+1000b17b0  LEA RCX,[RCX + 0x138]
+1000b17b7  MOV qword ptr [RBP + -0x308],RCX   ; -> Stack[-0x310]
+1000b17be  MOV R13D,0x1
+1000b17c4  LEA R15,[RBP + -0x2f0]   ; -> Stack[-0x2f8]
+1000b17cb  XOR R12D,R12D
+1000b17ce  JMP 0x1000b17e5   ; -> 1000b17e5 LAB_1000b17e5
+1000b17d0  MOV RAX,qword ptr [RBP + -0x2f8]   ; -> Stack[-0x300]
+1000b17d7  MOV RAX,qword ptr [RAX + 0x168]
+1000b17de  INC R13
+1000b17e1  ADD R12,0x7
+1000b17e5  CMP byte ptr [RAX + R12*0x1],0x0
+1000b17ea  JZ 0x1000b191d   ; -> 1000b191d LAB_1000b191d
+1000b17f0  MOV EDI,dword ptr [RAX + R12*0x1 + 0x1]
+1000b17f5  BSWAP EDI
+1000b17f7  MOV EDX,0x80
+1000b17fc  MOV RSI,R15
+1000b17ff  CALL 0x100017f82   ; -> 100017f82 ConvertAddressNumToDot
+1000b1804  LEA RDI,[RBP + -0x320]   ; -> Stack[-0x328]
+1000b180b  MOV RSI,R15
+1000b180e  CALL 0x10002046e   ; -> 10002046e toWideString
+1000b1813  CALL 0x1000aa13a   ; -> 1000aa13a getInstance
+1000b1818  MOV RDI,qword ptr [RAX]
+1000b181b  LEA RSI,[RBP + -0x320]   ; -> Stack[-0x328]
+1000b1822  CALL 0x1000c0568   ; -> 1000c0568 GetDeviceWithIP
+1000b1827  TEST RAX,RAX
+1000b182a  JNZ 0x1000b1911   ; -> 1000b1911 LAB_1000b1911
+1000b1830  MOV RDX,qword ptr [RBP + -0x2f8]   ; -> Stack[-0x300]
+1000b1837  MOV RAX,qword ptr [RDX + 0x168]
+1000b183e  MOV ECX,dword ptr [RAX + R12*0x1 + 0x1]
+1000b1843  MOVZX EAX,word ptr [RAX + R12*0x1 + 0x5]
+1000b1849  MOVSXD RDX,dword ptr [RDX + 0x15c]
+1000b1850  IMUL RSI,RDX,0x66666667
+1000b1857  MOV RDI,RSI
+1000b185a  SHR RDI,0x3f
+1000b185e  SAR RSI,0x22
+1000b1862  ADD ESI,EDI
+1000b1864  ADD ESI,ESI
+1000b1866  LEA ESI,[RSI + RSI*0x4]
+1000b1869  MOV EDI,dword ptr [RBP + -0x15a]   ; -> Stack[-0x162]
+1000b186f  MOV EBX,EDI
+1000b1871  OR EBX,0x1
+1000b1874  AND EDI,0xfffffffe
+1000b1877  CMP EDX,ESI
+1000b1879  CMOVZ EDI,EBX
+1000b187c  CMP RDX,0x2
+1000b1880  CMOVL EDI,EBX
+1000b1883  BSWAP ECX
+1000b1885  MOV dword ptr [RBP + -0x160],ECX   ; -> Stack[-0x168]
+1000b188b  ROL AX,0x8
+1000b188f  MOV word ptr [RBP + -0x15c],AX   ; -> Stack[-0x164]
+1000b1896  BSWAP EDI
+1000b1898  MOV dword ptr [RBP + -0x15a],EDI   ; -> Stack[-0x162]
+1000b189e  XOR EAX,EAX
+1000b18a0  LEA RDI,[0x10040a909]   ; -> 10040a909 s_NetBroadcastThread::HandleTimeou_10040a909
+1000b18a7  MOV RSI,R15
+1000b18aa  CALL 0x1000272e8   ; -> 1000272e8 TraceSimple
+1000b18af  MOV RAX,qword ptr [RBP + -0x2f8]   ; -> Stack[-0x300]
+1000b18b6  MOV RAX,qword ptr [RAX + 0x168]
+1000b18bd  MOV ESI,dword ptr [RAX + R12*0x1 + 0x1]
+1000b18c2  MOV EDX,0x138a
+1000b18c7  MOV R8D,0x132
+1000b18cd  XOR R9D,R9D
+1000b18d0  MOV RDI,qword ptr [RBP + -0x308]   ; -> Stack[-0x310]
+1000b18d7  LEA RCX,[RBP + -0x168]   ; -> Stack[-0x170]
+1000b18de  CALL 0x10001907c   ; -> 10001907c SendBroadcast
+1000b18e3  MOV RAX,qword ptr [RBP + -0x160]   ; -> Stack[-0x168]
+1000b18ea  MOV ECX,EAX
+1000b18ec  BSWAP ECX
+1000b18ee  MOV dword ptr [RBP + -0x160],ECX   ; -> Stack[-0x168]
+1000b18f4  SHR RAX,0x20
+1000b18f8  ROL AX,0x8
+1000b18fc  MOV word ptr [RBP + -0x15c],AX   ; -> Stack[-0x164]
+1000b1903  MOV EAX,dword ptr [RBP + -0x15a]   ; -> Stack[-0x162]
+1000b1909  BSWAP EAX
+1000b190b  MOV dword ptr [RBP + -0x15a],EAX   ; -> Stack[-0x162]
+1000b1911  LEA RDI,[RBP + -0x320]   ; -> Stack[-0x328]
+1000b1918  CALL 0x1003b6aac   ; -> 1003b6aac ~wstring
+1000b191d  CMP R13,R14
+1000b1920  JC 0x1000b17d0   ; -> 1000b17d0 LAB_1000b17d0
+1000b1926  MOV RAX,qword ptr [RBP + -0x2f8]   ; -> Stack[-0x300]
+1000b192d  MOV EBX,dword ptr [RAX + 0x8]
+1000b1930  MOV RDI,qword ptr [RBP + -0x300]   ; -> Stack[-0x308]
+1000b1937  CALL 0x10001d406   ; -> 10001d406 Unlock
+1000b193c  MOV RAX,qword ptr [0x1004ce130]   ; -> 1004ce130 PTR____stack_chk_guard_1004ce130
+1000b1943  MOV RAX,qword ptr [RAX]   ; -> 100701268 ___stack_chk_guard
+1000b1946  CMP RAX,qword ptr [RBP + -0x30]   ; -> Stack[-0x38]
+1000b194a  JNZ 0x1000b1960   ; -> 1000b1960 LAB_1000b1960
+1000b194c  MOV EAX,EBX
+1000b194e  ADD RSP,0x2f8
+1000b1955  POP RBX
+1000b1956  POP R12
+1000b1958  POP R13
+1000b195a  POP R14
+1000b195c  POP R15
+1000b195e  POP RBP
+1000b195f  RET
+1000b1960  CALL 0x1003b6bea   ; -> 1003b6bea ___stack_chk_fail
+1000b1998  PUSH RBP
+1000b1999  MOV RBP,RSP
+1000b199c  PUSH R15
+1000b199e  PUSH R14
+1000b19a0  PUSH RBX
+1000b19a1  SUB RSP,0x18
+1000b19a5  MOV R15,RSI
+1000b19a8  MOV RBX,RDI
+1000b19ab  LEA RSI,[0x10040a952]   ; -> 10040a952 s_NetBroadcastThread::BroadcastToA_10040a952
+1000b19b2  LEA RDI,[RBP + -0x30]   ; -> Stack[-0x38]
+1000b19b6  XOR EAX,EAX
+1000b19b8  CALL 0x100027720   ; -> 100027720 StTraceFunction
+1000b19bd  LEA R14,[RBX + 0x180]
+1000b19c4  MOV RDI,R14
+1000b19c7  CALL 0x10001d3a4   ; -> 10001d3a4 Lock
+1000b19cc  MOV RCX,qword ptr [RBX + 0x168]
+1000b19d3  MOV RAX,qword ptr [RBX + 0x170]
+1000b19da  MOV RDX,RAX
+1000b19dd  SUB RDX,RCX
+1000b19e0  JZ 0x1000b1a09   ; -> 1000b1a09 LAB_1000b1a09
+1000b19e2  MOV RSI,0x6db6db6db6db6db7
+1000b19ec  IMUL RDX,RSI
+1000b19f0  MOV ESI,dword ptr [R15 + 0x1]
+1000b19f4  INC RCX
+1000b19f7  XOR EDI,EDI
+1000b19f9  CMP dword ptr [RCX],ESI
+1000b19fb  JZ 0x1000b1a31   ; -> 1000b1a31 LAB_1000b1a31
+1000b19fd  INC RDI
+1000b1a00  ADD RCX,0x7
+1000b1a04  CMP RDI,RDX
+1000b1a07  JC 0x1000b19f9   ; -> 1000b19f9 LAB_1000b19f9
+1000b1a09  CMP RAX,qword ptr [RBX + 0x178]
+1000b1a10  JZ 0x1000b1a39   ; -> 1000b1a39 LAB_1000b1a39
+1000b1a12  MOV CL,byte ptr [R15 + 0x6]
+1000b1a16  MOV byte ptr [RAX + 0x6],CL
+1000b1a19  MOVZX ECX,word ptr [R15 + 0x4]
+1000b1a1e  MOV word ptr [RAX + 0x4],CX
+1000b1a22  MOV ECX,dword ptr [R15]
+1000b1a25  MOV dword ptr [RAX],ECX
+1000b1a27  ADD qword ptr [RBX + 0x170],0x7
+1000b1a2f  JMP 0x1000b1a4b   ; -> 1000b1a4b LAB_1000b1a4b
+1000b1a31  MOV AL,byte ptr [R15]
+1000b1a34  MOV byte ptr [RCX + -0x1],AL
+1000b1a37  JMP 0x1000b1a4b   ; -> 1000b1a4b LAB_1000b1a4b
+1000b1a39  ADD RBX,0x168
+1000b1a40  MOV RDI,RBX
+1000b1a43  MOV RSI,R15
+1000b1a46  CALL 0x1000b1e82   ; -> 1000b1e82 __push_back_slow_path<NetBroadcastThread::ManualIPEntry_const>
+1000b1a4b  MOV RDI,R14
+1000b1a4e  CALL 0x10001d406   ; -> 10001d406 Unlock
+1000b1a53  LEA RDI,[RBP + -0x30]   ; -> Stack[-0x38]
+1000b1a57  CALL 0x100027be6   ; -> 100027be6 ~StTraceFunction
+1000b1a5c  ADD RSP,0x18
+1000b1a60  POP RBX
+1000b1a61  POP R14
+1000b1a63  POP R15
+1000b1a65  POP RBP
+1000b1a66  RET
+1000b1a92  PUSH RBP
+1000b1a93  MOV RBP,RSP
+1000b1a96  PUSH R15
+1000b1a98  PUSH R14
+1000b1a9a  PUSH R12
+1000b1a9c  PUSH RBX
+1000b1a9d  MOV R12,RSI
+1000b1aa0  MOV R15,RDI
+1000b1aa3  LEA R14,[R15 + 0x180]
+1000b1aaa  MOV RDI,R14
+1000b1aad  CALL 0x10001d3a4   ; -> 10001d3a4 Lock
+1000b1ab2  MOV RBX,qword ptr [R15 + 0x168]
+1000b1ab9  MOV RDI,qword ptr [R15 + 0x170]
+1000b1ac0  MOV RCX,RDI
+1000b1ac3  SUB RCX,RBX
+1000b1ac6  JZ 0x1000b1b6d   ; -> 1000b1b6d LAB_1000b1b6d
+1000b1acc  MOV RAX,0x6db6db6db6db6db7
+1000b1ad6  IMUL RCX,RAX
+1000b1ada  MOV EDX,dword ptr [R12]
+1000b1ade  XOR ESI,ESI
+1000b1ae0  CMP dword ptr [RBX + 0x1],EDX
+1000b1ae3  JZ 0x1000b1af3   ; -> 1000b1af3 LAB_1000b1af3
+1000b1ae5  INC RSI
+1000b1ae8  ADD RBX,0x7
+1000b1aec  CMP RSI,RCX
+1000b1aef  JC 0x1000b1ae0   ; -> 1000b1ae0 LAB_1000b1ae0
+1000b1af1  JMP 0x1000b1b6d   ; -> 1000b1b6d LAB_1000b1b6d
+1000b1af3  LEA RSI,[RBX + 0x7]
+1000b1af7  MOV R12,RDI
+1000b1afa  SUB R12,RSI
+1000b1afd  IMUL R12,RAX
+1000b1b01  MOV RDX,RDI
+1000b1b04  SUB RDX,RSI
+1000b1b07  JZ 0x1000b1b18   ; -> 1000b1b18 LAB_1000b1b18
+1000b1b09  MOV RDI,RBX
+1000b1b0c  CALL 0x1003b6ea2   ; -> 1003b6ea2 _memmove
+1000b1b11  MOV RDI,qword ptr [R15 + 0x170]
+1000b1b18  LEA RAX,[R12*0x8]
+1000b1b20  SUB RAX,R12
+1000b1b23  MOV RCX,RAX
+1000b1b26  SUB RCX,RDI
+1000b1b29  ADD RCX,RBX
+1000b1b2c  JZ 0x1000b1b6d   ; -> 1000b1b6d LAB_1000b1b6d
+1000b1b2e  ADD RBX,RAX
+1000b1b31  LEA RCX,[RDI + -0x7]
+1000b1b35  SUB RCX,RBX
+1000b1b38  MOV RDX,0x2492492492492493
+1000b1b42  MOV RAX,RCX
+1000b1b45  MUL RDX
+1000b1b48  SUB RCX,RDX
+1000b1b4b  SHR RCX,0x1
+1000b1b4e  ADD RCX,RDX
+1000b1b51  SHR RCX,0x2
+1000b1b55  NOT RCX
+1000b1b58  LEA RAX,[RCX*0x8]
+1000b1b60  SUB RAX,RCX
+1000b1b63  ADD RAX,RDI
+1000b1b66  MOV qword ptr [R15 + 0x170],RAX
+1000b1b6d  MOV RDI,R14
+1000b1b70  POP RBX
+1000b1b71  POP R12
+1000b1b73  POP R14
+1000b1b75  POP R15
+1000b1b77  POP RBP
+1000b1b78  JMP 0x10001d406   ; -> 10001d406 Unlock
+1000b1b7e  PUSH RBP
+1000b1b7f  MOV RBP,RSP
+1000b1b82  PUSH R15
+1000b1b84  PUSH R14
+1000b1b86  PUSH RBX
+1000b1b87  PUSH RAX
+1000b1b88  MOV R14,RSI
+1000b1b8b  MOV RBX,RDI
+1000b1b8e  LEA R15,[RBX + 0x180]
+1000b1b95  MOV RDI,R15
+1000b1b98  CALL 0x10001d3a4   ; -> 10001d3a4 Lock
+1000b1b9d  MOV RAX,qword ptr [RBX + 0x168]
+1000b1ba4  MOV RCX,qword ptr [RBX + 0x170]
+1000b1bab  SUB RCX,RAX
+1000b1bae  JZ 0x1000b1bdc   ; -> 1000b1bdc LAB_1000b1bdc
+1000b1bb0  MOV RDX,0x6db6db6db6db6db7
+1000b1bba  IMUL RCX,RDX
+1000b1bbe  MOV EDX,dword ptr [R14]
+1000b1bc1  INC RAX
+1000b1bc4  XOR ESI,ESI
+1000b1bc6  CMP dword ptr [RAX],EDX
+1000b1bc8  JZ 0x1000b1bd8   ; -> 1000b1bd8 LAB_1000b1bd8
+1000b1bca  INC RSI
+1000b1bcd  ADD RAX,0x7
+1000b1bd1  CMP RSI,RCX
+1000b1bd4  JC 0x1000b1bc6   ; -> 1000b1bc6 LAB_1000b1bc6
+1000b1bd6  JMP 0x1000b1bdc   ; -> 1000b1bdc LAB_1000b1bdc
+1000b1bd8  MOV byte ptr [RAX + -0x1],0x0
+1000b1bdc  MOV RDI,R15
+1000b1bdf  ADD RSP,0x8
+1000b1be3  POP RBX
+1000b1be4  POP R14
+1000b1be6  POP R15
+1000b1be8  POP RBP
+1000b1be9  JMP 0x10001d406   ; -> 10001d406 Unlock
+1000b1bee  PUSH RBP
+1000b1bef  MOV RBP,RSP
+1000b1bf2  PUSH R15
+1000b1bf4  PUSH R14
+1000b1bf6  PUSH R12
+1000b1bf8  PUSH RBX
+1000b1bf9  MOV R15,RSI
+1000b1bfc  MOV RBX,RDI
+1000b1bff  MOV R14B,byte ptr [RBX + 0x160]
+1000b1c06  LEA R12,[RBX + 0x180]
+1000b1c0d  MOV RDI,R12
+1000b1c10  CALL 0x10001d3a4   ; -> 10001d3a4 Lock
+1000b1c15  MOV RAX,qword ptr [RBX + 0x168]
+1000b1c1c  MOV RCX,qword ptr [RBX + 0x170]
+1000b1c23  SUB RCX,RAX
+1000b1c26  JZ 0x1000b1c54   ; -> 1000b1c54 LAB_1000b1c54
+1000b1c28  MOV RDX,0x6db6db6db6db6db7
+1000b1c32  IMUL RCX,RDX
+1000b1c36  MOV EDX,dword ptr [R15]
+1000b1c39  INC RAX
+1000b1c3c  XOR ESI,ESI
+1000b1c3e  CMP dword ptr [RAX],EDX
+1000b1c40  JZ 0x1000b1c50   ; -> 1000b1c50 LAB_1000b1c50
+1000b1c42  INC RSI
+1000b1c45  ADD RAX,0x7
+1000b1c49  CMP RSI,RCX
+1000b1c4c  JC 0x1000b1c3e   ; -> 1000b1c3e LAB_1000b1c3e
+1000b1c4e  JMP 0x1000b1c54   ; -> 1000b1c54 LAB_1000b1c54
+1000b1c50  MOV R14B,byte ptr [RAX + -0x1]
+1000b1c54  MOV RDI,R12
+1000b1c57  CALL 0x10001d406   ; -> 10001d406 Unlock
+1000b1c5c  MOV EAX,R14D
+1000b1c5f  POP RBX
+1000b1c60  POP R12
+1000b1c62  POP R14
+1000b1c64  POP R15
+1000b1c66  POP RBP
+1000b1c67  RET
+1000b1c68  PUSH RBP
+1000b1c69  MOV RBP,RSP
+1000b1c6c  PUSH R15
+1000b1c6e  PUSH R14
+1000b1c70  PUSH R13
+1000b1c72  PUSH R12
+1000b1c74  PUSH RBX
+1000b1c75  SUB RSP,0x38
+1000b1c79  MOV R13D,ESI
+1000b1c7c  MOV RBX,RDI
+1000b1c7f  LEA R14,[RBX + 0x180]
+1000b1c86  MOV RDI,R14
+1000b1c89  CALL 0x10001d3a4   ; -> 10001d3a4 Lock
+1000b1c8e  MOV RAX,qword ptr [RBX + 0x168]
+1000b1c95  MOV RCX,qword ptr [RBX + 0x170]
+1000b1c9c  SUB RCX,RAX
+1000b1c9f  JZ 0x1000b1d07   ; -> 1000b1d07 LAB_1000b1d07
+1000b1ca1  MOV RDX,0x6db6db6db6db6db7
+1000b1cab  IMUL RCX,RDX
+1000b1caf  INC RAX
+1000b1cb2  XOR EDX,EDX
+1000b1cb4  CMP dword ptr [RAX],R13D
+1000b1cb7  JZ 0x1000b1cc7   ; -> 1000b1cc7 LAB_1000b1cc7
+1000b1cb9  INC RDX
+1000b1cbc  ADD RAX,0x7
+1000b1cc0  CMP RDX,RCX
+1000b1cc3  JC 0x1000b1cb4   ; -> 1000b1cb4 LAB_1000b1cb4
+1000b1cc5  JMP 0x1000b1d07   ; -> 1000b1d07 LAB_1000b1d07
+1000b1cc7  MOVZX R15D,byte ptr [RAX + -0x1]
+1000b1ccc  LEA RDI,[RBP + -0x58]   ; -> Stack[-0x60]
+1000b1cd0  MOV ESI,R13D
+1000b1cd3  CALL 0x100229ee4   ; -> 100229ee4 ConvertIPAddressToStr
+1000b1cd8  LEA RSI,[RBP + -0x54]   ; -> Stack[-0x5c]
+1000b1cdc  TEST byte ptr [RSI + -0x4],0x1   ; -> Stack[-0x60]
+1000b1ce0  CMOVNZ RSI,qword ptr [RSI + 0xc]   ; -> Stack[-0x50]
+1000b1ce5  LEA RDI,[0x100481894]   ; -> 100481894 u_NetBroadcastThread::IsManualDisc_100481894
+1000b1cec  XOR EAX,EAX
+1000b1cee  MOV EDX,R15D
+1000b1cf1  CALL 0x1000273aa   ; -> 1000273aa TraceSimple
+1000b1cf6  LEA RDI,[RBP + -0x58]   ; -> Stack[-0x60]
+1000b1cfa  CALL 0x1003b6aac   ; -> 1003b6aac ~wstring
+1000b1cff  MOV R12B,0x1
+1000b1d02  TEST R15B,R15B
+1000b1d05  JNZ 0x1000b1d3a   ; -> 1000b1d3a LAB_1000b1d3a
+1000b1d07  LEA RDI,[RBP + -0x40]   ; -> Stack[-0x48]
+1000b1d0b  MOV ESI,R13D
+1000b1d0e  CALL 0x100229ee4   ; -> 100229ee4 ConvertIPAddressToStr
+1000b1d13  LEA RSI,[RBP + -0x3c]   ; -> Stack[-0x44]
+1000b1d17  TEST byte ptr [RSI + -0x4],0x1   ; -> Stack[-0x48]
+1000b1d1b  CMOVNZ RSI,qword ptr [RSI + 0xc]   ; -> Stack[-0x38]
+1000b1d20  LEA RDI,[0x1004819c8]   ; -> 1004819c8 u_NetBroadcastThread::IsManualDisc_1004819c8
+1000b1d27  XOR EAX,EAX
+1000b1d29  CALL 0x1000273aa   ; -> 1000273aa TraceSimple
+1000b1d2e  LEA RDI,[RBP + -0x40]   ; -> Stack[-0x48]
+1000b1d32  CALL 0x1003b6aac   ; -> 1003b6aac ~wstring
+1000b1d37  XOR R12D,R12D
+1000b1d3a  MOV RDI,R14
+1000b1d3d  CALL 0x10001d406   ; -> 10001d406 Unlock
+1000b1d42  MOV EAX,R12D
+1000b1d45  ADD RSP,0x38
+1000b1d49  POP RBX
+1000b1d4a  POP R12
+1000b1d4c  POP R13
+1000b1d4e  POP R14
+1000b1d50  POP R15
+1000b1d52  POP RBP
+1000b1d53  RET
+1000b1d9c  PUSH RBP
+1000b1d9d  MOV RBP,RSP
+1000b1da0  MOV AL,0x1
+1000b1da2  POP RBP
+1000b1da3  RET
+1000b1da4  PUSH RBP
+1000b1da5  MOV RBP,RSP
+1000b1da8  MOV RCX,RDI
+1000b1dab  MOV RDI,qword ptr [RCX]
+1000b1dae  TEST RDI,RDI
+1000b1db1  JZ 0x1000b1dfb   ; -> 1000b1dfb LAB_1000b1dfb
+1000b1db3  MOV R8,qword ptr [RCX + 0x8]
+1000b1db7  CMP R8,RDI
+1000b1dba  JZ 0x1000b1df5   ; -> 1000b1df5 LAB_1000b1df5
+1000b1dbc  LEA RSI,[R8 + -0x7]
+1000b1dc0  SUB RSI,RDI
+1000b1dc3  MOV RDX,0x2492492492492493
+1000b1dcd  MOV RAX,RSI
+1000b1dd0  MUL RDX
+1000b1dd3  SUB RSI,RDX
+1000b1dd6  SHR RSI,0x1
+1000b1dd9  ADD RSI,RDX
+1000b1ddc  SHR RSI,0x2
+1000b1de0  NOT RSI
+1000b1de3  LEA RAX,[RSI*0x8]
+1000b1deb  SUB RAX,RSI
+1000b1dee  ADD RAX,R8
+1000b1df1  MOV qword ptr [RCX + 0x8],RAX
+1000b1df5  POP RBP
+1000b1df6  JMP 0x1003b6b48   ; -> 1003b6b48 operator.delete
+1000b1dfb  POP RBP
+1000b1dfc  RET
+1000b1dfe  PUSH RBP
+1000b1dff  MOV RBP,RSP
+1000b1e02  PUSH R14
+1000b1e04  PUSH RBX
+1000b1e05  MOV RBX,RSI
+1000b1e08  MOV R14,RDI
+1000b1e0b  TEST RBX,RBX
+1000b1e0e  JZ 0x1000b1e33   ; -> 1000b1e33 LAB_1000b1e33
+1000b1e10  MOV RSI,qword ptr [RBX]
+1000b1e13  MOV RDI,R14
+1000b1e16  CALL 0x1000b1dfe   ; -> 1000b1dfe destroy
+1000b1e1b  MOV RSI,qword ptr [RBX + 0x8]
+1000b1e1f  MOV RDI,R14
+1000b1e22  CALL 0x1000b1dfe   ; -> 1000b1dfe destroy
+1000b1e27  MOV RDI,RBX
+1000b1e2a  POP RBX
+1000b1e2b  POP R14
+1000b1e2d  POP RBP
+1000b1e2e  JMP 0x1003b6b48   ; -> 1003b6b48 operator.delete
+1000b1e33  POP RBX
+1000b1e34  POP R14
+1000b1e36  POP RBP
+1000b1e37  RET
+1000b1e38  PUSH RBP
+1000b1e39  MOV RBP,RSP
+1000b1e3c  PUSH RBX
+1000b1e3d  PUSH RAX
+1000b1e3e  MOV RBX,RDI
+1000b1e41  XOR EDI,EDI
+1000b1e43  MOV qword ptr [RCX + 0x8],RDI
+1000b1e47  MOV qword ptr [RCX],RDI
+1000b1e4a  MOV qword ptr [RCX + 0x10],RSI
+1000b1e4e  MOV qword ptr [RDX],RCX
+1000b1e51  MOV RAX,qword ptr [RBX]
+1000b1e54  CMP qword ptr [RAX],RDI
+1000b1e57  JZ 0x1000b1e62   ; -> 1000b1e62 LAB_1000b1e62
+1000b1e59  MOV RAX,qword ptr [RAX]
+1000b1e5c  MOV qword ptr [RBX],RAX
+1000b1e5f  MOV RCX,qword ptr [RDX]
+1000b1e62  MOV RDI,qword ptr [RBX + 0x8]
+1000b1e66  MOV RSI,RCX
+1000b1e69  CALL 0x10001523c   ; -> 10001523c __tree_balance_after_insert<std::__tree_node_base<void*>*>
+1000b1e6e  INC qword ptr [RBX + 0x10]
+1000b1e72  ADD RSP,0x8
+1000b1e76  POP RBX
+1000b1e77  POP RBP
+1000b1e78  RET
+1000b1e82  PUSH RBP
+1000b1e83  MOV RBP,RSP
+1000b1e86  PUSH R15
+1000b1e88  PUSH R14
+1000b1e8a  PUSH R13
+1000b1e8c  PUSH R12
+1000b1e8e  PUSH RBX
+1000b1e8f  PUSH RAX
+1000b1e90  MOV R15,RSI
+1000b1e93  MOV R12,RDI
+1000b1e96  MOV R14,0x2492492492492492
+1000b1ea0  MOV RSI,qword ptr [R12]
+1000b1ea4  MOV RBX,qword ptr [R12 + 0x8]
+1000b1ea9  SUB RBX,RSI
+1000b1eac  MOV RDX,0x6db6db6db6db6db7
+1000b1eb6  IMUL RBX,RDX
+1000b1eba  INC RBX
+1000b1ebd  CMP RBX,R14
+1000b1ec0  JBE 0x1000b1ed4   ; -> 1000b1ed4 LAB_1000b1ed4
+1000b1ec2  MOV RDI,R12
+1000b1ec5  MOV R13,RDX
+1000b1ec8  CALL 0x1003b69aa   ; -> 1003b69aa __throw_length_error
+1000b1ed4  MOV RAX,qword ptr [R12 + 0x10]
+1000b1ed9  SUB RAX,RSI
+1000b1edc  IMUL RAX,RDX
+1000b1ee0  MOV RCX,0x1249249249249249
+1000b1eea  CMP RAX,RCX
+1000b1eed  MOV qword ptr [RBP + -0x30],R15   ; -> Stack[-0x38]
+1000b1ef1  JNC 0x1000b1f1d   ; -> 1000b1f1d LAB_1000b1f1d
+1000b1ef3  ADD RAX,RAX
+1000b1ef6  CMP RAX,RBX
+1000b1ef9  CMOVC RAX,RBX
+1000b1efd  MOV R15,qword ptr [R12 + 0x8]
+1000b1f02  MOV R13,R15
+1000b1f05  SUB R13,RSI
+1000b1f08  IMUL R13,RDX
+1000b1f0c  XOR ECX,ECX
+1000b1f0e  TEST RAX,RAX
+1000b1f11  MOV R14,RAX
+1000b1f14  MOV EAX,0x0
+1000b1f19  JNZ 0x1000b1f2c   ; -> 1000b1f2c LAB_1000b1f2c
+1000b1f1b  JMP 0x1000b1f45   ; -> 1000b1f45 LAB_1000b1f45
+1000b1f1d  MOV R15,qword ptr [R12 + 0x8]
+1000b1f22  MOV R13,R15
+1000b1f25  SUB R13,RSI
+1000b1f28  IMUL R13,RDX
+1000b1f2c  LEA RDI,[R14*0x8]
+1000b1f34  SUB RDI,R14
+1000b1f37  MOV RBX,RSI
+1000b1f3a  CALL 0x1003b6b60   ; -> 1003b6b60 operator.new
+1000b1f3f  MOV RSI,RBX
+1000b1f42  MOV RCX,R14
+1000b1f45  LEA RDX,[R13*0x8]
+1000b1f4d  SUB RDX,R13
+1000b1f50  LEA RDI,[RAX + RDX*0x1]
+1000b1f54  LEA R13,[RCX*0x8]
+1000b1f5c  SUB R13,RCX
+1000b1f5f  ADD R13,RAX
+1000b1f62  MOV RBX,qword ptr [RBP + -0x30]   ; -> Stack[-0x38]
+1000b1f66  MOV CL,byte ptr [RBX + 0x6]
+1000b1f69  LEA R14,[RAX + RDX*0x1 + 0x7]
+1000b1f6e  MOV byte ptr [R14 + -0x1],CL
+1000b1f72  MOVZX EAX,word ptr [RBX + 0x4]
+1000b1f76  MOV word ptr [R14 + -0x3],AX
+1000b1f7b  MOV EAX,dword ptr [RBX]
+1000b1f7d  MOV dword ptr [R14 + -0x7],EAX
+1000b1f81  SUB R15,RSI
+1000b1f84  MOV RCX,-0x4924924924924925
+1000b1f8e  MOV RAX,R15
+1000b1f91  IMUL RCX
+1000b1f94  MOV RAX,RDX
+1000b1f97  SHR RAX,0x3f
+1000b1f9b  SAR RDX,0x1
+1000b1f9e  ADD RDX,RAX
+1000b1fa1  LEA RBX,[RDX*0x8]
+1000b1fa9  SUB RBX,RDX
+1000b1fac  ADD RBX,RDI
+1000b1faf  TEST R15,R15
+1000b1fb2  JLE 0x1000b1fc5   ; -> 1000b1fc5 LAB_1000b1fc5
+1000b1fb4  MOV RDI,RBX
+1000b1fb7  MOV RDX,R15
+1000b1fba  MOV R15,RSI
+1000b1fbd  CALL 0x1003b6e9c   ; -> 1003b6e9c _memcpy
+1000b1fc2  MOV RSI,R15
+1000b1fc5  MOV qword ptr [R12],RBX
+1000b1fc9  MOV qword ptr [R12 + 0x8],R14
+1000b1fce  MOV qword ptr [R12 + 0x10],R13
+1000b1fd3  TEST RSI,RSI
+1000b1fd6  JZ 0x1000b1fee   ; -> 1000b1fee LAB_1000b1fee
+1000b1fd8  MOV RDI,RSI
+1000b1fdb  ADD RSP,0x8
+1000b1fdf  POP RBX
+1000b1fe0  POP R12
+1000b1fe2  POP R13
+1000b1fe4  POP R14
+1000b1fe6  POP R15
+1000b1fe8  POP RBP
+1000b1fe9  JMP 0x1003b6b48   ; -> 1003b6b48 operator.delete
+1000b1fee  ADD RSP,0x8
+1000b1ff2  POP RBX
+1000b1ff3  POP R12
+1000b1ff5  POP R13
+1000b1ff7  POP R14
+1000b1ff9  POP R15
+1000b1ffb  POP RBP
+1000b1ffc  RET
+1000b1ffd  PUSH RBP
+1000b1ffe  MOV RBP,RSP
+1000b2001  PUSH R15
+1000b2003  PUSH R14
+1000b2005  PUSH R13
+1000b2007  PUSH R12
+1000b2009  PUSH RBX
+1000b200a  PUSH RAX
+1000b200b  CALL 0x1003b6ed8   ; -> 1003b6ed8 _objc_autoreleasePoolPush
+1000b2010  MOV R14,RAX
+1000b2013  XOR EBX,EBX
+1000b2015  MOV qword ptr [0x10050e630],RBX   ; -> 10050e630 DAT_10050e630
+1000b201c  MOV qword ptr [0x10050e628],RBX   ; -> 10050e628 DAT_10050e628
+1000b2023  MOV qword ptr [0x10050e620],RBX   ; -> 10050e620 kDroboDashboard
+1000b202a  LEA R13,[0x10050e620]   ; -> 10050e620 kDroboDashboard
+1000b2031  LEA RSI,[0x1003fc942]   ; -> 1003fc942 s_/Drobo_Dashboard_1003fc942
+1000b2038  MOV EDX,0x10
+1000b203d  MOV RDI,R13   ; -> 10050e620 kDroboDashboard
+1000b2040  CALL 0x1003b69e6   ; -> 1003b69e6 __init
+1000b2045  MOV R12,qword ptr [0x1004ce088]   ; -> 1004ce088 PTR_~string_1004ce088
+1000b204c  LEA R15,[0x100000000]   ; -> 100000000 __mh_execute_header
+1000b2053  MOV RDI,R12   ; -> 1003b6a46 ~string
+1000b2056  MOV RSI,R13   ; -> 10050e620 kDroboDashboard
+1000b2059  MOV RDX,R15   ; -> 100000000 __mh_execute_header
+1000b205c  CALL 0x1003b6b7e   ; -> 1003b6b7e ___cxa_atexit
+1000b2061  MOV qword ptr [0x10050e648],RBX   ; -> 10050e648 DAT_10050e648
+1000b2068  MOV qword ptr [0x10050e640],RBX   ; -> 10050e640 DAT_10050e640
+1000b206f  MOV qword ptr [0x10050e638],RBX   ; -> 10050e638 kUserEventLog
+1000b2076  LEA R13,[0x10050e638]   ; -> 10050e638 kUserEventLog
+1000b207d  LEA RSI,[0x1003f8110]   ; -> 1003f8110 s_/event-log_1003f8110
+1000b2084  MOV EDX,0xa
+1000b2089  MOV RDI,R13   ; -> 10050e638 kUserEventLog
+1000b208c  CALL 0x1003b69e6   ; -> 1003b69e6 __init
+1000b2091  MOV RDI,R12   ; -> 1003b6a46 ~string
+1000b2094  MOV RSI,R13   ; -> 10050e638 kUserEventLog
+1000b2097  MOV RDX,R15   ; -> 100000000 __mh_execute_header
+1000b209a  CALL 0x1003b6b7e   ; -> 1003b6b7e ___cxa_atexit
+1000b209f  MOV qword ptr [0x10050e660],RBX   ; -> 10050e660 DAT_10050e660
+1000b20a6  MOV qword ptr [0x10050e658],RBX   ; -> 10050e658 DAT_10050e658
+1000b20ad  MOV qword ptr [0x10050e650],RBX   ; -> 10050e650 kDroboAppIconsMain
+1000b20b4  LEA R13,[0x10050e650]   ; -> 10050e650 kDroboAppIconsMain
+1000b20bb  LEA RSI,[0x1003fc95e]   ; -> 1003fc95e s_/main/_1003fc95e
+1000b20c2  MOV EDX,0x6
+1000b20c7  MOV RDI,R13   ; -> 10050e650 kDroboAppIconsMain
+1000b20ca  CALL 0x1003b69e6   ; -> 1003b69e6 __init
+1000b20cf  MOV RDI,R12   ; -> 1003b6a46 ~string
+1000b20d2  MOV RSI,R13   ; -> 10050e650 kDroboAppIconsMain
+1000b20d5  MOV RDX,R15   ; -> 100000000 __mh_execute_header
+1000b20d8  CALL 0x1003b6b7e   ; -> 1003b6b7e ___cxa_atexit
+1000b20dd  MOV qword ptr [0x10050e678],RBX   ; -> 10050e678 DAT_10050e678
+1000b20e4  MOV qword ptr [0x10050e670],RBX   ; -> 10050e670 DAT_10050e670
+1000b20eb  MOV qword ptr [0x10050e668],RBX   ; -> 10050e668 kDroboAppIconsDetailed
+1000b20f2  LEA R13,[0x10050e668]   ; -> 10050e668 kDroboAppIconsDetailed
+1000b20f9  LEA RSI,[0x1003f811b]   ; -> 1003f811b s_/detailed/_1003f811b
+1000b2100  MOV EDX,0xa
+1000b2105  MOV RDI,R13   ; -> 10050e668 kDroboAppIconsDetailed
+1000b2108  CALL 0x1003b69e6   ; -> 1003b69e6 __init
+1000b210d  MOV RDI,R12   ; -> 1003b6a46 ~string
+1000b2110  MOV RSI,R13   ; -> 10050e668 kDroboAppIconsDetailed
+1000b2113  MOV RDX,R15   ; -> 100000000 __mh_execute_header
+1000b2116  CALL 0x1003b6b7e   ; -> 1003b6b7e ___cxa_atexit
+1000b211b  MOV qword ptr [0x10050e690],RBX   ; -> 10050e690 DAT_10050e690
+1000b2122  MOV qword ptr [0x10050e688],RBX   ; -> 10050e688 DAT_10050e688
+1000b2129  MOV qword ptr [0x10050e680],RBX   ; -> 10050e680 kSettingsFileName
+1000b2130  LEA R13,[0x10050e680]   ; -> 10050e680 kSettingsFileName
+1000b2137  LEA RSI,[0x1003fc970]   ; -> 1003fc970 s_settings.xml_1003fc970
+1000b213e  MOV EDX,0xc
+1000b2143  MOV RDI,R13   ; -> 10050e680 kSettingsFileName
+1000b2146  CALL 0x1003b69e6   ; -> 1003b69e6 __init
+1000b214b  MOV RDI,R12   ; -> 1003b6a46 ~string
+1000b214e  MOV RSI,R13   ; -> 10050e680 kSettingsFileName
+1000b2151  MOV RDX,R15   ; -> 100000000 __mh_execute_header
+1000b2154  CALL 0x1003b6b7e   ; -> 1003b6b7e ___cxa_atexit
+1000b2159  MOV qword ptr [0x10050e6a8],RBX   ; -> 10050e6a8 DAT_10050e6a8
+1000b2160  MOV qword ptr [0x10050e6a0],RBX   ; -> 10050e6a0 DAT_10050e6a0
+1000b2167  MOV qword ptr [0x10050e698],RBX   ; -> 10050e698 kTMDiagNamePattern
+1000b216e  LEA R13,[0x10050e698]   ; -> 10050e698 kTMDiagNamePattern
+1000b2175  LEA RSI,[0x1003fc930]   ; -> 1003fc930 s_TMDiags__1003fc930
+1000b217c  MOV EDX,0x8
+1000b2181  MOV RDI,R13   ; -> 10050e698 kTMDiagNamePattern
+1000b2184  CALL 0x1003b69e6   ; -> 1003b69e6 __init
+1000b2189  MOV RDI,R12   ; -> 1003b6a46 ~string
+1000b218c  MOV RSI,R13   ; -> 10050e698 kTMDiagNamePattern
+1000b218f  MOV RDX,R15   ; -> 100000000 __mh_execute_header
+1000b2192  CALL 0x1003b6b7e   ; -> 1003b6b7e ___cxa_atexit
+1000b2197  MOV qword ptr [0x10050e6c0],RBX   ; -> 10050e6c0 DAT_10050e6c0
+1000b219e  MOV qword ptr [0x10050e6b8],RBX   ; -> 10050e6b8 DAT_10050e6b8
+1000b21a5  MOV qword ptr [0x10050e6b0],RBX   ; -> 10050e6b0 kDDDiagNamePattern
+1000b21ac  LEA RBX,[0x10050e6b0]   ; -> 10050e6b0 kDDDiagNamePattern
+1000b21b3  LEA RSI,[0x1003f8126]   ; -> 1003f8126 s_DDDiags__1003f8126
+1000b21ba  MOV EDX,0x8
+1000b21bf  MOV RDI,RBX   ; -> 10050e6b0 kDDDiagNamePattern
+1000b21c2  CALL 0x1003b69e6   ; -> 1003b69e6 __init
+1000b21c7  MOV RDI,R12   ; -> 1003b6a46 ~string
+1000b21ca  MOV RSI,RBX   ; -> 10050e6b0 kDDDiagNamePattern
+1000b21cd  MOV RDX,R15   ; -> 100000000 __mh_execute_header
+1000b21d0  CALL 0x1003b6b7e   ; -> 1003b6b7e ___cxa_atexit
+1000b21d5  MOV RDI,R14
+1000b21d8  ADD RSP,0x8
+1000b21dc  POP RBX
+1000b21dd  POP R12
+1000b21df  POP R13
+1000b21e1  POP R14
+1000b21e3  POP R15
+1000b21e5  POP RBP
+1000b21e6  JMP 0x1003b6ed2   ; -> 1003b6ed2 _objc_autoreleasePoolPop
+1000b21f0  PUSH RBP
+1000b21f1  MOV RBP,RSP
+1000b21f4  PUSH R15
+1000b21f6  PUSH R14
+1000b21f8  PUSH R13
+1000b21fa  PUSH R12
+1000b21fc  PUSH RBX
+1000b21fd  PUSH RAX
+1000b21fe  MOV RBX,RDI
+1000b2201  CALL 0x10001d6be   ; -> 10001d6be UThread
+1000b2206  LEA RAX,[0x1004d2800]   ; -> 1004d2800 PTR_~NetDiscoveryAgent_1004d2800
+1000b220d  MOV qword ptr [RBX],RAX   ; -> 1004d2800 PTR_~NetDiscoveryAgent_1004d2800
+1000b2210  LEA R14,[RBX + 0x140]
+1000b2217  XOR EAX,EAX
+1000b2219  MOV qword ptr [RBX + 0x138],RAX
+1000b2220  MOV qword ptr [RBX + 0x130],RAX
+1000b2227  MOV qword ptr [RBX + 0x128],RAX
+1000b222e  MOV qword ptr [RBX + 0x120],RAX
+1000b2235  MOV RDI,R14
+1000b2238  CALL 0x100019990   ; -> 100019990 NetSocket
+1000b223d  MOV dword ptr [RBX + 0x230],0x0
+1000b2247  MOV word ptr [RBX + 0x234],0x0
+1000b2250  LEA R13,[RBX + 0x240]
+1000b2257  XOR R15D,R15D
+1000b225a  MOV qword ptr [RBX + 0x248],R15
+1000b2261  MOV qword ptr [RBX + 0x240],R15
+1000b2268  MOV qword ptr [RBX + 0x238],R13
+1000b226f  LEA R12,[RBX + 0x250]
+1000b2276  XOR ESI,ESI
+1000b2278  XOR EDX,EDX
+1000b227a  MOV RDI,R12
+1000b227d  CALL 0x10001d120   ; -> 10001d120 CriticalSection
+1000b2282  MOV dword ptr [RBX + 0x2b8],R15D
+1000b2289  MOV byte ptr [RBX + 0x2bc],0x0
+1000b2290  MOV dword ptr [RBX + 0x230],R15D
+1000b2297  MOV RDI,RBX
+1000b229a  CALL 0x1000b22f4   ; -> 1000b22f4 Restart
+1000b229f  ADD RSP,0x8
+1000b22a3  POP RBX
+1000b22a4  POP R12
+1000b22a6  POP R13
+1000b22a8  POP R14
+1000b22aa  POP R15
+1000b22ac  POP RBP
+1000b22ad  RET
+1000b22f4  PUSH RBP
+1000b22f5  MOV RBP,RSP
+1000b22f8  PUSH R14
+1000b22fa  PUSH RBX
+1000b22fb  SUB RSP,0x10
+1000b22ff  MOV R14,RDI
+1000b2302  CALL 0x1000b257e   ; -> 1000b257e Stop
+1000b2307  LEA RBX,[R14 + 0x140]
+1000b230e  XOR ESI,ESI
+1000b2310  XOR EDX,EDX
+1000b2312  MOV ECX,0x80
+1000b2317  MOV RDI,RBX
+1000b231a  CALL 0x100017fe2   ; -> 100017fe2 Listen
+1000b231f  TEST AL,AL
+1000b2321  JZ 0x1000b245d   ; -> 1000b245d LAB_1000b245d
+1000b2327  LEA RDX,[R14 + 0x234]
+1000b232e  LEA RSI,[RBP + -0x14]   ; -> Stack[-0x1c]
+1000b2332  MOV RDI,RBX
+1000b2335  CALL 0x100018b44   ; -> 100018b44 GetBoundAddress
+1000b233a  TEST AL,AL
+1000b233c  JZ 0x1000b2473   ; -> 1000b2473 LAB_1000b2473
+1000b2342  MOV EDI,0x1a0
+1000b2347  CALL 0x1003b6b60   ; -> 1003b6b60 operator.new
+1000b234c  MOV RBX,RAX
+1000b234f  MOV RDI,RBX
+1000b2352  CALL 0x1000ada9c   ; -> 1000ada9c IScsiAutoDiscoveryThread
+1000b2357  MOV qword ptr [R14 + 0x128],RBX
+
+===== @ 1000b1998 =====
+1000b1998  PUSH RBP
+1000b1999  MOV RBP,RSP
+1000b199c  PUSH R15
+1000b199e  PUSH R14
+1000b19a0  PUSH RBX
+1000b19a1  SUB RSP,0x18
+1000b19a5  MOV R15,RSI
+1000b19a8  MOV RBX,RDI
+1000b19ab  LEA RSI,[0x10040a952]   ; -> 10040a952 s_NetBroadcastThread::BroadcastToA_10040a952
+1000b19b2  LEA RDI,[RBP + -0x30]   ; -> Stack[-0x38]
+1000b19b6  XOR EAX,EAX
+1000b19b8  CALL 0x100027720   ; -> 100027720 StTraceFunction
+1000b19bd  LEA R14,[RBX + 0x180]
+1000b19c4  MOV RDI,R14
+1000b19c7  CALL 0x10001d3a4   ; -> 10001d3a4 Lock
+1000b19cc  MOV RCX,qword ptr [RBX + 0x168]
+1000b19d3  MOV RAX,qword ptr [RBX + 0x170]
+1000b19da  MOV RDX,RAX
+1000b19dd  SUB RDX,RCX
+1000b19e0  JZ 0x1000b1a09   ; -> 1000b1a09 LAB_1000b1a09
+1000b19e2  MOV RSI,0x6db6db6db6db6db7
+1000b19ec  IMUL RDX,RSI
+1000b19f0  MOV ESI,dword ptr [R15 + 0x1]
+1000b19f4  INC RCX
+1000b19f7  XOR EDI,EDI
+1000b19f9  CMP dword ptr [RCX],ESI
+1000b19fb  JZ 0x1000b1a31   ; -> 1000b1a31 LAB_1000b1a31
+1000b19fd  INC RDI
+1000b1a00  ADD RCX,0x7
+1000b1a04  CMP RDI,RDX
+1000b1a07  JC 0x1000b19f9   ; -> 1000b19f9 LAB_1000b19f9
+1000b1a09  CMP RAX,qword ptr [RBX + 0x178]
+1000b1a10  JZ 0x1000b1a39   ; -> 1000b1a39 LAB_1000b1a39
+1000b1a12  MOV CL,byte ptr [R15 + 0x6]
+1000b1a16  MOV byte ptr [RAX + 0x6],CL
+1000b1a19  MOVZX ECX,word ptr [R15 + 0x4]
+1000b1a1e  MOV word ptr [RAX + 0x4],CX
+1000b1a22  MOV ECX,dword ptr [R15]
+1000b1a25  MOV dword ptr [RAX],ECX
+1000b1a27  ADD qword ptr [RBX + 0x170],0x7
+1000b1a2f  JMP 0x1000b1a4b   ; -> 1000b1a4b LAB_1000b1a4b
+1000b1a31  MOV AL,byte ptr [R15]
+1000b1a34  MOV byte ptr [RCX + -0x1],AL
+1000b1a37  JMP 0x1000b1a4b   ; -> 1000b1a4b LAB_1000b1a4b
+1000b1a39  ADD RBX,0x168
+1000b1a40  MOV RDI,RBX
+1000b1a43  MOV RSI,R15
+1000b1a46  CALL 0x1000b1e82   ; -> 1000b1e82 __push_back_slow_path<NetBroadcastThread::ManualIPEntry_const>
+1000b1a4b  MOV RDI,R14
+1000b1a4e  CALL 0x10001d406   ; -> 10001d406 Unlock
+1000b1a53  LEA RDI,[RBP + -0x30]   ; -> Stack[-0x38]
+1000b1a57  CALL 0x100027be6   ; -> 100027be6 ~StTraceFunction
+1000b1a5c  ADD RSP,0x18
+1000b1a60  POP RBX
+1000b1a61  POP R14
+1000b1a63  POP R15
+1000b1a65  POP RBP
+1000b1a66  RET
+1000b1a92  PUSH RBP
+1000b1a93  MOV RBP,RSP
+1000b1a96  PUSH R15
+1000b1a98  PUSH R14
+1000b1a9a  PUSH R12
+1000b1a9c  PUSH RBX
+1000b1a9d  MOV R12,RSI
+1000b1aa0  MOV R15,RDI
+1000b1aa3  LEA R14,[R15 + 0x180]
+1000b1aaa  MOV RDI,R14
+1000b1aad  CALL 0x10001d3a4   ; -> 10001d3a4 Lock
+1000b1ab2  MOV RBX,qword ptr [R15 + 0x168]
+1000b1ab9  MOV RDI,qword ptr [R15 + 0x170]
+1000b1ac0  MOV RCX,RDI
+1000b1ac3  SUB RCX,RBX
+1000b1ac6  JZ 0x1000b1b6d   ; -> 1000b1b6d LAB_1000b1b6d
+1000b1acc  MOV RAX,0x6db6db6db6db6db7
+1000b1ad6  IMUL RCX,RAX
+1000b1ada  MOV EDX,dword ptr [R12]
+1000b1ade  XOR ESI,ESI
+1000b1ae0  CMP dword ptr [RBX + 0x1],EDX
+1000b1ae3  JZ 0x1000b1af3   ; -> 1000b1af3 LAB_1000b1af3
+1000b1ae5  INC RSI
+1000b1ae8  ADD RBX,0x7
+1000b1aec  CMP RSI,RCX
+1000b1aef  JC 0x1000b1ae0   ; -> 1000b1ae0 LAB_1000b1ae0
+1000b1af1  JMP 0x1000b1b6d   ; -> 1000b1b6d LAB_1000b1b6d
+1000b1af3  LEA RSI,[RBX + 0x7]
+1000b1af7  MOV R12,RDI
+1000b1afa  SUB R12,RSI
+1000b1afd  IMUL R12,RAX
+1000b1b01  MOV RDX,RDI
+1000b1b04  SUB RDX,RSI
+1000b1b07  JZ 0x1000b1b18   ; -> 1000b1b18 LAB_1000b1b18
+1000b1b09  MOV RDI,RBX
+1000b1b0c  CALL 0x1003b6ea2   ; -> 1003b6ea2 _memmove
+1000b1b11  MOV RDI,qword ptr [R15 + 0x170]
+1000b1b18  LEA RAX,[R12*0x8]
+1000b1b20  SUB RAX,R12
+1000b1b23  MOV RCX,RAX
+1000b1b26  SUB RCX,RDI
+1000b1b29  ADD RCX,RBX
+1000b1b2c  JZ 0x1000b1b6d   ; -> 1000b1b6d LAB_1000b1b6d
+1000b1b2e  ADD RBX,RAX
+1000b1b31  LEA RCX,[RDI + -0x7]
+1000b1b35  SUB RCX,RBX
+1000b1b38  MOV RDX,0x2492492492492493
+1000b1b42  MOV RAX,RCX
+1000b1b45  MUL RDX
+1000b1b48  SUB RCX,RDX
+1000b1b4b  SHR RCX,0x1
+1000b1b4e  ADD RCX,RDX
+1000b1b51  SHR RCX,0x2
+1000b1b55  NOT RCX
+1000b1b58  LEA RAX,[RCX*0x8]
+1000b1b60  SUB RAX,RCX
+1000b1b63  ADD RAX,RDI
+1000b1b66  MOV qword ptr [R15 + 0x170],RAX
+1000b1b6d  MOV RDI,R14
+1000b1b70  POP RBX
+1000b1b71  POP R12
+1000b1b73  POP R14
+1000b1b75  POP R15
+1000b1b77  POP RBP
+1000b1b78  JMP 0x10001d406   ; -> 10001d406 Unlock
+1000b1b7e  PUSH RBP
+1000b1b7f  MOV RBP,RSP
+1000b1b82  PUSH R15
+1000b1b84  PUSH R14
+1000b1b86  PUSH RBX
+1000b1b87  PUSH RAX
+1000b1b88  MOV R14,RSI
+1000b1b8b  MOV RBX,RDI
+1000b1b8e  LEA R15,[RBX + 0x180]
+1000b1b95  MOV RDI,R15
+1000b1b98  CALL 0x10001d3a4   ; -> 10001d3a4 Lock
+1000b1b9d  MOV RAX,qword ptr [RBX + 0x168]
+1000b1ba4  MOV RCX,qword ptr [RBX + 0x170]
+1000b1bab  SUB RCX,RAX
+1000b1bae  JZ 0x1000b1bdc   ; -> 1000b1bdc LAB_1000b1bdc
+1000b1bb0  MOV RDX,0x6db6db6db6db6db7
+1000b1bba  IMUL RCX,RDX
+1000b1bbe  MOV EDX,dword ptr [R14]
+1000b1bc1  INC RAX
+1000b1bc4  XOR ESI,ESI
+1000b1bc6  CMP dword ptr [RAX],EDX
+1000b1bc8  JZ 0x1000b1bd8   ; -> 1000b1bd8 LAB_1000b1bd8
+1000b1bca  INC RSI
+1000b1bcd  ADD RAX,0x7
+1000b1bd1  CMP RSI,RCX
+1000b1bd4  JC 0x1000b1bc6   ; -> 1000b1bc6 LAB_1000b1bc6
+1000b1bd6  JMP 0x1000b1bdc   ; -> 1000b1bdc LAB_1000b1bdc
+1000b1bd8  MOV byte ptr [RAX + -0x1],0x0
+1000b1bdc  MOV RDI,R15
+1000b1bdf  ADD RSP,0x8
+1000b1be3  POP RBX
+1000b1be4  POP R14
+1000b1be6  POP R15
+1000b1be8  POP RBP
+1000b1be9  JMP 0x10001d406   ; -> 10001d406 Unlock
+1000b1bee  PUSH RBP
+1000b1bef  MOV RBP,RSP
+1000b1bf2  PUSH R15
+1000b1bf4  PUSH R14
+1000b1bf6  PUSH R12
+1000b1bf8  PUSH RBX
+1000b1bf9  MOV R15,RSI
+1000b1bfc  MOV RBX,RDI
+1000b1bff  MOV R14B,byte ptr [RBX + 0x160]
+1000b1c06  LEA R12,[RBX + 0x180]
+1000b1c0d  MOV RDI,R12
+1000b1c10  CALL 0x10001d3a4   ; -> 10001d3a4 Lock
+1000b1c15  MOV RAX,qword ptr [RBX + 0x168]
+1000b1c1c  MOV RCX,qword ptr [RBX + 0x170]
+1000b1c23  SUB RCX,RAX
+1000b1c26  JZ 0x1000b1c54   ; -> 1000b1c54 LAB_1000b1c54
+1000b1c28  MOV RDX,0x6db6db6db6db6db7
+1000b1c32  IMUL RCX,RDX
+1000b1c36  MOV EDX,dword ptr [R15]
+1000b1c39  INC RAX
+1000b1c3c  XOR ESI,ESI
+1000b1c3e  CMP dword ptr [RAX],EDX
+1000b1c40  JZ 0x1000b1c50   ; -> 1000b1c50 LAB_1000b1c50
+1000b1c42  INC RSI
+1000b1c45  ADD RAX,0x7
+1000b1c49  CMP RSI,RCX
+1000b1c4c  JC 0x1000b1c3e   ; -> 1000b1c3e LAB_1000b1c3e
+1000b1c4e  JMP 0x1000b1c54   ; -> 1000b1c54 LAB_1000b1c54
+1000b1c50  MOV R14B,byte ptr [RAX + -0x1]
+1000b1c54  MOV RDI,R12
+1000b1c57  CALL 0x10001d406   ; -> 10001d406 Unlock
+1000b1c5c  MOV EAX,R14D
+1000b1c5f  POP RBX
+1000b1c60  POP R12
+1000b1c62  POP R14
+1000b1c64  POP R15
+1000b1c66  POP RBP
+1000b1c67  RET
+1000b1c68  PUSH RBP
+1000b1c69  MOV RBP,RSP
+1000b1c6c  PUSH R15
+1000b1c6e  PUSH R14
+1000b1c70  PUSH R13
+1000b1c72  PUSH R12
+1000b1c74  PUSH RBX
+1000b1c75  SUB RSP,0x38
+1000b1c79  MOV R13D,ESI
+1000b1c7c  MOV RBX,RDI
+1000b1c7f  LEA R14,[RBX + 0x180]
+1000b1c86  MOV RDI,R14
+1000b1c89  CALL 0x10001d3a4   ; -> 10001d3a4 Lock
+1000b1c8e  MOV RAX,qword ptr [RBX + 0x168]
+1000b1c95  MOV RCX,qword ptr [RBX + 0x170]
+1000b1c9c  SUB RCX,RAX
+1000b1c9f  JZ 0x1000b1d07   ; -> 1000b1d07 LAB_1000b1d07
+1000b1ca1  MOV RDX,0x6db6db6db6db6db7
+1000b1cab  IMUL RCX,RDX
+1000b1caf  INC RAX
+1000b1cb2  XOR EDX,EDX
+1000b1cb4  CMP dword ptr [RAX],R13D
+1000b1cb7  JZ 0x1000b1cc7   ; -> 1000b1cc7 LAB_1000b1cc7
+1000b1cb9  INC RDX
+1000b1cbc  ADD RAX,0x7
+1000b1cc0  CMP RDX,RCX
+1000b1cc3  JC 0x1000b1cb4   ; -> 1000b1cb4 LAB_1000b1cb4
+1000b1cc5  JMP 0x1000b1d07   ; -> 1000b1d07 LAB_1000b1d07
+1000b1cc7  MOVZX R15D,byte ptr [RAX + -0x1]
+1000b1ccc  LEA RDI,[RBP + -0x58]   ; -> Stack[-0x60]
+1000b1cd0  MOV ESI,R13D
+1000b1cd3  CALL 0x100229ee4   ; -> 100229ee4 ConvertIPAddressToStr
+1000b1cd8  LEA RSI,[RBP + -0x54]   ; -> Stack[-0x5c]
+1000b1cdc  TEST byte ptr [RSI + -0x4],0x1   ; -> Stack[-0x60]
+1000b1ce0  CMOVNZ RSI,qword ptr [RSI + 0xc]   ; -> Stack[-0x50]
+1000b1ce5  LEA RDI,[0x100481894]   ; -> 100481894 u_NetBroadcastThread::IsManualDisc_100481894
+1000b1cec  XOR EAX,EAX
+1000b1cee  MOV EDX,R15D
+1000b1cf1  CALL 0x1000273aa   ; -> 1000273aa TraceSimple
+1000b1cf6  LEA RDI,[RBP + -0x58]   ; -> Stack[-0x60]
+1000b1cfa  CALL 0x1003b6aac   ; -> 1003b6aac ~wstring
+1000b1cff  MOV R12B,0x1
+1000b1d02  TEST R15B,R15B
+1000b1d05  JNZ 0x1000b1d3a   ; -> 1000b1d3a LAB_1000b1d3a
+1000b1d07  LEA RDI,[RBP + -0x40]   ; -> Stack[-0x48]
+1000b1d0b  MOV ESI,R13D
+1000b1d0e  CALL 0x100229ee4   ; -> 100229ee4 ConvertIPAddressToStr
+1000b1d13  LEA RSI,[RBP + -0x3c]   ; -> Stack[-0x44]
+1000b1d17  TEST byte ptr [RSI + -0x4],0x1   ; -> Stack[-0x48]
+1000b1d1b  CMOVNZ RSI,qword ptr [RSI + 0xc]   ; -> Stack[-0x38]
+1000b1d20  LEA RDI,[0x1004819c8]   ; -> 1004819c8 u_NetBroadcastThread::IsManualDisc_1004819c8
+1000b1d27  XOR EAX,EAX
+1000b1d29  CALL 0x1000273aa   ; -> 1000273aa TraceSimple
+1000b1d2e  LEA RDI,[RBP + -0x40]   ; -> Stack[-0x48]
+1000b1d32  CALL 0x1003b6aac   ; -> 1003b6aac ~wstring
+1000b1d37  XOR R12D,R12D
+1000b1d3a  MOV RDI,R14
+1000b1d3d  CALL 0x10001d406   ; -> 10001d406 Unlock
+1000b1d42  MOV EAX,R12D
+1000b1d45  ADD RSP,0x38
+1000b1d49  POP RBX
+1000b1d4a  POP R12
+1000b1d4c  POP R13
+1000b1d4e  POP R14
+1000b1d50  POP R15
+1000b1d52  POP RBP
+1000b1d53  RET
+1000b1d9c  PUSH RBP
+1000b1d9d  MOV RBP,RSP
+1000b1da0  MOV AL,0x1
+1000b1da2  POP RBP
+1000b1da3  RET
+1000b1da4  PUSH RBP
+1000b1da5  MOV RBP,RSP
+1000b1da8  MOV RCX,RDI
+1000b1dab  MOV RDI,qword ptr [RCX]
+1000b1dae  TEST RDI,RDI
+1000b1db1  JZ 0x1000b1dfb   ; -> 1000b1dfb LAB_1000b1dfb
+1000b1db3  MOV R8,qword ptr [RCX + 0x8]
+1000b1db7  CMP R8,RDI
+1000b1dba  JZ 0x1000b1df5   ; -> 1000b1df5 LAB_1000b1df5
+1000b1dbc  LEA RSI,[R8 + -0x7]
+1000b1dc0  SUB RSI,RDI
+1000b1dc3  MOV RDX,0x2492492492492493
+1000b1dcd  MOV RAX,RSI
+1000b1dd0  MUL RDX
+1000b1dd3  SUB RSI,RDX
+1000b1dd6  SHR RSI,0x1
+1000b1dd9  ADD RSI,RDX
+1000b1ddc  SHR RSI,0x2
+1000b1de0  NOT RSI
+1000b1de3  LEA RAX,[RSI*0x8]
+1000b1deb  SUB RAX,RSI
+1000b1dee  ADD RAX,R8
+1000b1df1  MOV qword ptr [RCX + 0x8],RAX
+1000b1df5  POP RBP
+1000b1df6  JMP 0x1003b6b48   ; -> 1003b6b48 operator.delete
+1000b1dfb  POP RBP
+1000b1dfc  RET
+1000b1dfe  PUSH RBP
+1000b1dff  MOV RBP,RSP
+1000b1e02  PUSH R14
+1000b1e04  PUSH RBX
+1000b1e05  MOV RBX,RSI
+1000b1e08  MOV R14,RDI
+1000b1e0b  TEST RBX,RBX
+1000b1e0e  JZ 0x1000b1e33   ; -> 1000b1e33 LAB_1000b1e33
+1000b1e10  MOV RSI,qword ptr [RBX]
+1000b1e13  MOV RDI,R14
+1000b1e16  CALL 0x1000b1dfe   ; -> 1000b1dfe destroy
+1000b1e1b  MOV RSI,qword ptr [RBX + 0x8]
+1000b1e1f  MOV RDI,R14
+1000b1e22  CALL 0x1000b1dfe   ; -> 1000b1dfe destroy
+1000b1e27  MOV RDI,RBX
+1000b1e2a  POP RBX
+1000b1e2b  POP R14
+1000b1e2d  POP RBP
+1000b1e2e  JMP 0x1003b6b48   ; -> 1003b6b48 operator.delete
+1000b1e33  POP RBX
+1000b1e34  POP R14
+1000b1e36  POP RBP
+1000b1e37  RET
+1000b1e38  PUSH RBP
+1000b1e39  MOV RBP,RSP
+1000b1e3c  PUSH RBX
+1000b1e3d  PUSH RAX
+1000b1e3e  MOV RBX,RDI
+1000b1e41  XOR EDI,EDI
+1000b1e43  MOV qword ptr [RCX + 0x8],RDI
+1000b1e47  MOV qword ptr [RCX],RDI
+1000b1e4a  MOV qword ptr [RCX + 0x10],RSI
+1000b1e4e  MOV qword ptr [RDX],RCX
+1000b1e51  MOV RAX,qword ptr [RBX]
+1000b1e54  CMP qword ptr [RAX],RDI
+1000b1e57  JZ 0x1000b1e62   ; -> 1000b1e62 LAB_1000b1e62
+1000b1e59  MOV RAX,qword ptr [RAX]
+1000b1e5c  MOV qword ptr [RBX],RAX
+1000b1e5f  MOV RCX,qword ptr [RDX]
+1000b1e62  MOV RDI,qword ptr [RBX + 0x8]
+1000b1e66  MOV RSI,RCX
+1000b1e69  CALL 0x10001523c   ; -> 10001523c __tree_balance_after_insert<std::__tree_node_base<void*>*>
+1000b1e6e  INC qword ptr [RBX + 0x10]
+1000b1e72  ADD RSP,0x8
+1000b1e76  POP RBX
+1000b1e77  POP RBP
+1000b1e78  RET
+1000b1e82  PUSH RBP
+1000b1e83  MOV RBP,RSP
+1000b1e86  PUSH R15
+1000b1e88  PUSH R14
+1000b1e8a  PUSH R13
+1000b1e8c  PUSH R12
+1000b1e8e  PUSH RBX
+1000b1e8f  PUSH RAX
+1000b1e90  MOV R15,RSI
+1000b1e93  MOV R12,RDI
+1000b1e96  MOV R14,0x2492492492492492
+1000b1ea0  MOV RSI,qword ptr [R12]
+1000b1ea4  MOV RBX,qword ptr [R12 + 0x8]
+1000b1ea9  SUB RBX,RSI
+1000b1eac  MOV RDX,0x6db6db6db6db6db7
+1000b1eb6  IMUL RBX,RDX
+1000b1eba  INC RBX
+1000b1ebd  CMP RBX,R14
+1000b1ec0  JBE 0x1000b1ed4   ; -> 1000b1ed4 LAB_1000b1ed4
+1000b1ec2  MOV RDI,R12
+1000b1ec5  MOV R13,RDX
+1000b1ec8  CALL 0x1003b69aa   ; -> 1003b69aa __throw_length_error
+1000b1ed4  MOV RAX,qword ptr [R12 + 0x10]
+1000b1ed9  SUB RAX,RSI
+1000b1edc  IMUL RAX,RDX
+1000b1ee0  MOV RCX,0x1249249249249249
+1000b1eea  CMP RAX,RCX
+1000b1eed  MOV qword ptr [RBP + -0x30],R15   ; -> Stack[-0x38]
+1000b1ef1  JNC 0x1000b1f1d   ; -> 1000b1f1d LAB_1000b1f1d
+1000b1ef3  ADD RAX,RAX
+1000b1ef6  CMP RAX,RBX
+1000b1ef9  CMOVC RAX,RBX
+1000b1efd  MOV R15,qword ptr [R12 + 0x8]
+1000b1f02  MOV R13,R15
+1000b1f05  SUB R13,RSI
+1000b1f08  IMUL R13,RDX
+1000b1f0c  XOR ECX,ECX
+1000b1f0e  TEST RAX,RAX
+1000b1f11  MOV R14,RAX
+1000b1f14  MOV EAX,0x0
+1000b1f19  JNZ 0x1000b1f2c   ; -> 1000b1f2c LAB_1000b1f2c
+1000b1f1b  JMP 0x1000b1f45   ; -> 1000b1f45 LAB_1000b1f45
+1000b1f1d  MOV R15,qword ptr [R12 + 0x8]
+1000b1f22  MOV R13,R15
+1000b1f25  SUB R13,RSI
+1000b1f28  IMUL R13,RDX
+1000b1f2c  LEA RDI,[R14*0x8]
+1000b1f34  SUB RDI,R14
+1000b1f37  MOV RBX,RSI
+1000b1f3a  CALL 0x1003b6b60   ; -> 1003b6b60 operator.new
+1000b1f3f  MOV RSI,RBX
+1000b1f42  MOV RCX,R14
+1000b1f45  LEA RDX,[R13*0x8]
+1000b1f4d  SUB RDX,R13
+1000b1f50  LEA RDI,[RAX + RDX*0x1]
+1000b1f54  LEA R13,[RCX*0x8]
+1000b1f5c  SUB R13,RCX
+1000b1f5f  ADD R13,RAX
+1000b1f62  MOV RBX,qword ptr [RBP + -0x30]   ; -> Stack[-0x38]
+1000b1f66  MOV CL,byte ptr [RBX + 0x6]
+1000b1f69  LEA R14,[RAX + RDX*0x1 + 0x7]
+1000b1f6e  MOV byte ptr [R14 + -0x1],CL
+1000b1f72  MOVZX EAX,word ptr [RBX + 0x4]
+1000b1f76  MOV word ptr [R14 + -0x3],AX
+1000b1f7b  MOV EAX,dword ptr [RBX]
+1000b1f7d  MOV dword ptr [R14 + -0x7],EAX
+1000b1f81  SUB R15,RSI
+1000b1f84  MOV RCX,-0x4924924924924925
+1000b1f8e  MOV RAX,R15
+1000b1f91  IMUL RCX
+1000b1f94  MOV RAX,RDX
+1000b1f97  SHR RAX,0x3f
+1000b1f9b  SAR RDX,0x1
+1000b1f9e  ADD RDX,RAX
+1000b1fa1  LEA RBX,[RDX*0x8]
+1000b1fa9  SUB RBX,RDX
+1000b1fac  ADD RBX,RDI
+1000b1faf  TEST R15,R15
+1000b1fb2  JLE 0x1000b1fc5   ; -> 1000b1fc5 LAB_1000b1fc5
+1000b1fb4  MOV RDI,RBX
+1000b1fb7  MOV RDX,R15
+1000b1fba  MOV R15,RSI
+1000b1fbd  CALL 0x1003b6e9c   ; -> 1003b6e9c _memcpy
+1000b1fc2  MOV RSI,R15
+1000b1fc5  MOV qword ptr [R12],RBX
+1000b1fc9  MOV qword ptr [R12 + 0x8],R14
+1000b1fce  MOV qword ptr [R12 + 0x10],R13
+1000b1fd3  TEST RSI,RSI
+1000b1fd6  JZ 0x1000b1fee   ; -> 1000b1fee LAB_1000b1fee
+1000b1fd8  MOV RDI,RSI
+1000b1fdb  ADD RSP,0x8
+1000b1fdf  POP RBX
+1000b1fe0  POP R12
+1000b1fe2  POP R13
+1000b1fe4  POP R14
+1000b1fe6  POP R15
+1000b1fe8  POP RBP
+1000b1fe9  JMP 0x1003b6b48   ; -> 1003b6b48 operator.delete
+1000b1fee  ADD RSP,0x8
+1000b1ff2  POP RBX
+1000b1ff3  POP R12
+1000b1ff5  POP R13
+1000b1ff7  POP R14
+1000b1ff9  POP R15
+1000b1ffb  POP RBP
+1000b1ffc  RET
+1000b1ffd  PUSH RBP
+1000b1ffe  MOV RBP,RSP
+1000b2001  PUSH R15
+1000b2003  PUSH R14
+1000b2005  PUSH R13
+1000b2007  PUSH R12
+1000b2009  PUSH RBX
+1000b200a  PUSH RAX
+1000b200b  CALL 0x1003b6ed8   ; -> 1003b6ed8 _objc_autoreleasePoolPush
+1000b2010  MOV R14,RAX
+1000b2013  XOR EBX,EBX
+1000b2015  MOV qword ptr [0x10050e630],RBX   ; -> 10050e630 DAT_10050e630
+1000b201c  MOV qword ptr [0x10050e628],RBX   ; -> 10050e628 DAT_10050e628
+1000b2023  MOV qword ptr [0x10050e620],RBX   ; -> 10050e620 kDroboDashboard
+1000b202a  LEA R13,[0x10050e620]   ; -> 10050e620 kDroboDashboard
+1000b2031  LEA RSI,[0x1003fc942]   ; -> 1003fc942 s_/Drobo_Dashboard_1003fc942
+1000b2038  MOV EDX,0x10
+1000b203d  MOV RDI,R13   ; -> 10050e620 kDroboDashboard
+1000b2040  CALL 0x1003b69e6   ; -> 1003b69e6 __init
+1000b2045  MOV R12,qword ptr [0x1004ce088]   ; -> 1004ce088 PTR_~string_1004ce088
+1000b204c  LEA R15,[0x100000000]   ; -> 100000000 __mh_execute_header
+1000b2053  MOV RDI,R12   ; -> 1003b6a46 ~string
+1000b2056  MOV RSI,R13   ; -> 10050e620 kDroboDashboard
+1000b2059  MOV RDX,R15   ; -> 100000000 __mh_execute_header
+1000b205c  CALL 0x1003b6b7e   ; -> 1003b6b7e ___cxa_atexit
+1000b2061  MOV qword ptr [0x10050e648],RBX   ; -> 10050e648 DAT_10050e648
+1000b2068  MOV qword ptr [0x10050e640],RBX   ; -> 10050e640 DAT_10050e640
+1000b206f  MOV qword ptr [0x10050e638],RBX   ; -> 10050e638 kUserEventLog
+1000b2076  LEA R13,[0x10050e638]   ; -> 10050e638 kUserEventLog
+1000b207d  LEA RSI,[0x1003f8110]   ; -> 1003f8110 s_/event-log_1003f8110
+1000b2084  MOV EDX,0xa
+1000b2089  MOV RDI,R13   ; -> 10050e638 kUserEventLog
+1000b208c  CALL 0x1003b69e6   ; -> 1003b69e6 __init
+1000b2091  MOV RDI,R12   ; -> 1003b6a46 ~string
+1000b2094  MOV RSI,R13   ; -> 10050e638 kUserEventLog
+1000b2097  MOV RDX,R15   ; -> 100000000 __mh_execute_header
+1000b209a  CALL 0x1003b6b7e   ; -> 1003b6b7e ___cxa_atexit
+1000b209f  MOV qword ptr [0x10050e660],RBX   ; -> 10050e660 DAT_10050e660
+1000b20a6  MOV qword ptr [0x10050e658],RBX   ; -> 10050e658 DAT_10050e658
+1000b20ad  MOV qword ptr [0x10050e650],RBX   ; -> 10050e650 kDroboAppIconsMain
+1000b20b4  LEA R13,[0x10050e650]   ; -> 10050e650 kDroboAppIconsMain
+1000b20bb  LEA RSI,[0x1003fc95e]   ; -> 1003fc95e s_/main/_1003fc95e
+1000b20c2  MOV EDX,0x6
+1000b20c7  MOV RDI,R13   ; -> 10050e650 kDroboAppIconsMain
+1000b20ca  CALL 0x1003b69e6   ; -> 1003b69e6 __init
+1000b20cf  MOV RDI,R12   ; -> 1003b6a46 ~string
+1000b20d2  MOV RSI,R13   ; -> 10050e650 kDroboAppIconsMain
+1000b20d5  MOV RDX,R15   ; -> 100000000 __mh_execute_header
+1000b20d8  CALL 0x1003b6b7e   ; -> 1003b6b7e ___cxa_atexit
+1000b20dd  MOV qword ptr [0x10050e678],RBX   ; -> 10050e678 DAT_10050e678
+1000b20e4  MOV qword ptr [0x10050e670],RBX   ; -> 10050e670 DAT_10050e670
+1000b20eb  MOV qword ptr [0x10050e668],RBX   ; -> 10050e668 kDroboAppIconsDetailed
+1000b20f2  LEA R13,[0x10050e668]   ; -> 10050e668 kDroboAppIconsDetailed
+1000b20f9  LEA RSI,[0x1003f811b]   ; -> 1003f811b s_/detailed/_1003f811b
+1000b2100  MOV EDX,0xa
+1000b2105  MOV RDI,R13   ; -> 10050e668 kDroboAppIconsDetailed
+1000b2108  CALL 0x1003b69e6   ; -> 1003b69e6 __init
+1000b210d  MOV RDI,R12   ; -> 1003b6a46 ~string
+1000b2110  MOV RSI,R13   ; -> 10050e668 kDroboAppIconsDetailed
+1000b2113  MOV RDX,R15   ; -> 100000000 __mh_execute_header
+1000b2116  CALL 0x1003b6b7e   ; -> 1003b6b7e ___cxa_atexit
+1000b211b  MOV qword ptr [0x10050e690],RBX   ; -> 10050e690 DAT_10050e690
+1000b2122  MOV qword ptr [0x10050e688],RBX   ; -> 10050e688 DAT_10050e688
+1000b2129  MOV qword ptr [0x10050e680],RBX   ; -> 10050e680 kSettingsFileName
+1000b2130  LEA R13,[0x10050e680]   ; -> 10050e680 kSettingsFileName
+1000b2137  LEA RSI,[0x1003fc970]   ; -> 1003fc970 s_settings.xml_1003fc970
+1000b213e  MOV EDX,0xc
+1000b2143  MOV RDI,R13   ; -> 10050e680 kSettingsFileName
+1000b2146  CALL 0x1003b69e6   ; -> 1003b69e6 __init
+1000b214b  MOV RDI,R12   ; -> 1003b6a46 ~string
+1000b214e  MOV RSI,R13   ; -> 10050e680 kSettingsFileName
+1000b2151  MOV RDX,R15   ; -> 100000000 __mh_execute_header
+1000b2154  CALL 0x1003b6b7e   ; -> 1003b6b7e ___cxa_atexit
+1000b2159  MOV qword ptr [0x10050e6a8],RBX   ; -> 10050e6a8 DAT_10050e6a8
+1000b2160  MOV qword ptr [0x10050e6a0],RBX   ; -> 10050e6a0 DAT_10050e6a0
+1000b2167  MOV qword ptr [0x10050e698],RBX   ; -> 10050e698 kTMDiagNamePattern
+1000b216e  LEA R13,[0x10050e698]   ; -> 10050e698 kTMDiagNamePattern
+1000b2175  LEA RSI,[0x1003fc930]   ; -> 1003fc930 s_TMDiags__1003fc930
+1000b217c  MOV EDX,0x8
+1000b2181  MOV RDI,R13   ; -> 10050e698 kTMDiagNamePattern
+1000b2184  CALL 0x1003b69e6   ; -> 1003b69e6 __init
+1000b2189  MOV RDI,R12   ; -> 1003b6a46 ~string
+1000b218c  MOV RSI,R13   ; -> 10050e698 kTMDiagNamePattern
+1000b218f  MOV RDX,R15   ; -> 100000000 __mh_execute_header
+1000b2192  CALL 0x1003b6b7e   ; -> 1003b6b7e ___cxa_atexit
+1000b2197  MOV qword ptr [0x10050e6c0],RBX   ; -> 10050e6c0 DAT_10050e6c0
+1000b219e  MOV qword ptr [0x10050e6b8],RBX   ; -> 10050e6b8 DAT_10050e6b8
+1000b21a5  MOV qword ptr [0x10050e6b0],RBX   ; -> 10050e6b0 kDDDiagNamePattern
+1000b21ac  LEA RBX,[0x10050e6b0]   ; -> 10050e6b0 kDDDiagNamePattern
+1000b21b3  LEA RSI,[0x1003f8126]   ; -> 1003f8126 s_DDDiags__1003f8126
+1000b21ba  MOV EDX,0x8
+1000b21bf  MOV RDI,RBX   ; -> 10050e6b0 kDDDiagNamePattern
+1000b21c2  CALL 0x1003b69e6   ; -> 1003b69e6 __init
+1000b21c7  MOV RDI,R12   ; -> 1003b6a46 ~string
+1000b21ca  MOV RSI,RBX   ; -> 10050e6b0 kDDDiagNamePattern
+1000b21cd  MOV RDX,R15   ; -> 100000000 __mh_execute_header
+1000b21d0  CALL 0x1003b6b7e   ; -> 1003b6b7e ___cxa_atexit
+1000b21d5  MOV RDI,R14
+1000b21d8  ADD RSP,0x8
+1000b21dc  POP RBX
+1000b21dd  POP R12
+1000b21df  POP R13
+1000b21e1  POP R14
+1000b21e3  POP R15
+1000b21e5  POP RBP
+1000b21e6  JMP 0x1003b6ed2   ; -> 1003b6ed2 _objc_autoreleasePoolPop
+1000b21f0  PUSH RBP
+1000b21f1  MOV RBP,RSP
+1000b21f4  PUSH R15
+1000b21f6  PUSH R14
+1000b21f8  PUSH R13
+1000b21fa  PUSH R12
+1000b21fc  PUSH RBX
+1000b21fd  PUSH RAX
+1000b21fe  MOV RBX,RDI
+1000b2201  CALL 0x10001d6be   ; -> 10001d6be UThread
+1000b2206  LEA RAX,[0x1004d2800]   ; -> 1004d2800 PTR_~NetDiscoveryAgent_1004d2800
+1000b220d  MOV qword ptr [RBX],RAX   ; -> 1004d2800 PTR_~NetDiscoveryAgent_1004d2800
+1000b2210  LEA R14,[RBX + 0x140]
+1000b2217  XOR EAX,EAX
+1000b2219  MOV qword ptr [RBX + 0x138],RAX
+1000b2220  MOV qword ptr [RBX + 0x130],RAX
+1000b2227  MOV qword ptr [RBX + 0x128],RAX
+1000b222e  MOV qword ptr [RBX + 0x120],RAX
+1000b2235  MOV RDI,R14
+1000b2238  CALL 0x100019990   ; -> 100019990 NetSocket
+1000b223d  MOV dword ptr [RBX + 0x230],0x0
+1000b2247  MOV word ptr [RBX + 0x234],0x0
+1000b2250  LEA R13,[RBX + 0x240]
+1000b2257  XOR R15D,R15D
+1000b225a  MOV qword ptr [RBX + 0x248],R15
+1000b2261  MOV qword ptr [RBX + 0x240],R15
+1000b2268  MOV qword ptr [RBX + 0x238],R13
+1000b226f  LEA R12,[RBX + 0x250]
+1000b2276  XOR ESI,ESI
+1000b2278  XOR EDX,EDX
+1000b227a  MOV RDI,R12
+1000b227d  CALL 0x10001d120   ; -> 10001d120 CriticalSection
+1000b2282  MOV dword ptr [RBX + 0x2b8],R15D
+1000b2289  MOV byte ptr [RBX + 0x2bc],0x0
+1000b2290  MOV dword ptr [RBX + 0x230],R15D
+1000b2297  MOV RDI,RBX
+1000b229a  CALL 0x1000b22f4   ; -> 1000b22f4 Restart
+1000b229f  ADD RSP,0x8
+1000b22a3  POP RBX
+1000b22a4  POP R12
+1000b22a6  POP R13
+1000b22a8  POP R14
+1000b22aa  POP R15
+1000b22ac  POP RBP
+1000b22ad  RET
+1000b22f4  PUSH RBP
+1000b22f5  MOV RBP,RSP
+1000b22f8  PUSH R14
+1000b22fa  PUSH RBX
+1000b22fb  SUB RSP,0x10
+1000b22ff  MOV R14,RDI
+1000b2302  CALL 0x1000b257e   ; -> 1000b257e Stop
+1000b2307  LEA RBX,[R14 + 0x140]
+1000b230e  XOR ESI,ESI
+1000b2310  XOR EDX,EDX
+1000b2312  MOV ECX,0x80
+1000b2317  MOV RDI,RBX
+1000b231a  CALL 0x100017fe2   ; -> 100017fe2 Listen
+1000b231f  TEST AL,AL
+1000b2321  JZ 0x1000b245d   ; -> 1000b245d LAB_1000b245d
+1000b2327  LEA RDX,[R14 + 0x234]
+1000b232e  LEA RSI,[RBP + -0x14]   ; -> Stack[-0x1c]
+1000b2332  MOV RDI,RBX
+1000b2335  CALL 0x100018b44   ; -> 100018b44 GetBoundAddress
+1000b233a  TEST AL,AL
+1000b233c  JZ 0x1000b2473   ; -> 1000b2473 LAB_1000b2473
+1000b2342  MOV EDI,0x1a0
+1000b2347  CALL 0x1003b6b60   ; -> 1003b6b60 operator.new
+1000b234c  MOV RBX,RAX
+1000b234f  MOV RDI,RBX
+1000b2352  CALL 0x1000ada9c   ; -> 1000ada9c IScsiAutoDiscoveryThread
+1000b2357  MOV qword ptr [R14 + 0x128],RBX
+1000b235e  MOV RAX,qword ptr [RBX]
+1000b2361  LEA RDX,[0x10040a9f4]   ; -> 10040a9f4 s_tB800iDiscovery_10040a9f4
+1000b2368  MOV ESI,0x7d0
+1000b236d  MOV ECX,0x1
+1000b2372  MOV RDI,RBX
+1000b2375  CALL qword ptr [RAX + 0x18]
+1000b2378  MOV EDI,0x1a0
+1000b237d  CALL 0x1003b6b60   ; -> 1003b6b60 operator.new
+1000b2382  MOV RBX,RAX
+1000b2385  MOV RDI,RBX
+1000b2388  CALL 0x10004b67c   ; -> 10004b67c DNASAutoDiscoveryThread
+1000b238d  MOV qword ptr [R14 + 0x130],RBX
+1000b2394  MOV RAX,qword ptr [RBX]
+1000b2397  LEA RDX,[0x10040aa04]   ; -> 10040aa04 s_tDNASAutoDiscoveryThread_10040aa04
+1000b239e  MOV ESI,0x7d0
+1000b23a3  MOV ECX,0x1
+1000b23a8  MOV RDI,RBX
+1000b23ab  CALL qword ptr [RAX + 0x18]
+1000b23ae  MOV EDI,0x1a0
+1000b23b3  CALL 0x1003b6b60   ; -> 1003b6b60 operator.new
+1000b23b8  MOV RBX,RAX
+1000b23bb  MOV RDI,RBX
+1000b23be  CALL 0x100060c8c   ; -> 100060c8c EMPAutoDiscoveryThread
+1000b23c3  MOV qword ptr [R14 + 0x138],RBX
+1000b23ca  MOV RAX,qword ptr [RBX]
+1000b23cd  LEA RDX,[0x10040aa1d]   ; -> 10040aa1d s_tEMPAutoDiscoveryThread_10040aa1d
+1000b23d4  MOV ESI,0x7d0
+1000b23d9  MOV ECX,0x1
+1000b23de  MOV RDI,RBX
+1000b23e1  CALL qword ptr [RAX + 0x18]
+1000b23e4  MOV EDI,0x1e8
+1000b23e9  CALL 0x1003b6b60   ; -> 1003b6b60 operator.new
+1000b23ee  MOV RBX,RAX
+1000b23f1  MOV RDI,RBX
+1000b23f4  CALL 0x1000b0efc   ; -> 1000b0efc NetBroadcastThread
+1000b23f9  LEA RAX,[R14 + 0x230]
+1000b2400  MOV qword ptr [R14 + 0x120],RBX
+1000b2407  MOVZX ECX,word ptr [RAX + 0x4]
+1000b240b  MOV word ptr [RBX + 0x158],CX
+1000b2412  MOV EAX,dword ptr [RAX]
+1000b2414  MOV dword ptr [RBX + 0x154],EAX
+1000b241a  MOV AL,byte ptr [R14 + 0x2bc]
+1000b2421  MOV byte ptr [RBX + 0x160],AL
+1000b2427  MOV RAX,qword ptr [RBX]
+1000b242a  LEA RDX,[0x10040aa35]   ; -> 10040aa35 s_tDiscoveryBroadcastThread_10040aa35
+1000b2431  MOV ESI,0x1388
+1000b2436  MOV ECX,0x1
+1000b243b  MOV RDI,RBX
+1000b243e  CALL qword ptr [RAX + 0x18]
+1000b2441  MOV RAX,qword ptr [R14]
+1000b2444  LEA RDX,[0x10040aa4f]   ; -> 10040aa4f s_tNetDiscoveryAgent_10040aa4f
+1000b244b  MOV ESI,0xa
+1000b2450  MOV ECX,0x1
+1000b2455  MOV RDI,R14
+1000b2458  CALL qword ptr [RAX + 0x18]
+1000b245b  JMP 0x1000b2481   ; -> 1000b2481 LAB_1000b2481
+1000b245d  LEA RDI,[0x10040a97b]   ; -> 10040a97b s_NetDiscoveryAgent::Restart()_-_F_10040a97b
+1000b2464  XOR EAX,EAX
+1000b2466  ADD RSP,0x10
+1000b246a  POP RBX
+1000b246b  POP R14
+1000b246d  POP RBP
+1000b246e  JMP 0x100025db2   ; -> 100025db2 TraceError
+1000b2473  LEA RDI,[0x10040a9bb]   ; -> 10040a9bb s_NetDiscoveryAgent::Restart()_-_F_10040a9bb
+1000b247a  XOR EAX,EAX
+1000b247c  CALL 0x100025db2   ; -> 100025db2 TraceError
+1000b2481  ADD RSP,0x10
+1000b2485  POP RBX
+1000b2486  POP R14
+1000b2488  POP RBP
+1000b2489  RET
+1000b24bc  PUSH RBP
+1000b24bd  MOV RBP,RSP
+1000b24c0  POP RBP
+1000b24c1  JMP 0x1000b21f0   ; -> 1000b21f0 NetDiscoveryAgent
+1000b24c6  PUSH RBP
+1000b24c7  MOV RBP,RSP
+1000b24ca  PUSH R15
+1000b24cc  PUSH R14
+1000b24ce  PUSH RBX
+1000b24cf  PUSH RAX
+1000b24d0  MOV RBX,RDI
+1000b24d3  LEA RAX,[0x1004d2800]   ; -> 1004d2800 PTR_~NetDiscoveryAgent_1004d2800
+1000b24da  MOV qword ptr [RBX],RAX   ; -> 1004d2800 PTR_~NetDiscoveryAgent_1004d2800
+1000b24dd  LEA R14,[RBX + 0x140]
+1000b24e4  MOV ESI,0x2
+1000b24e9  MOV RDI,R14
+1000b24ec  CALL 0x100018142   ; -> 100018142 Shutdown
+1000b24f1  MOV RDI,RBX
+1000b24f4  CALL 0x1000b257e   ; -> 1000b257e Stop
+1000b24f9  LEA RDI,[RBX + 0x250]
+1000b2500  CALL 0x10001d36c   ; -> 10001d36c ~CriticalSection
+1000b2505  LEA RDI,[RBX + 0x238]
+1000b250c  MOV RSI,qword ptr [RBX + 0x240]
+1000b2513  CALL 0x1000b3c0a   ; -> 1000b3c0a destroy
+1000b2518  MOV RDI,R14
+1000b251b  CALL 0x100094460   ; -> 100094460 ~NetSocket
+1000b2520  MOV RDI,RBX
+1000b2523  ADD RSP,0x8
+1000b2527  POP RBX
+1000b2528  POP R14
+1000b252a  POP R15
+1000b252c  POP RBP
+1000b252d  JMP 0x10001d99a   ; -> 10001d99a ~UThread
+1000b257e  PUSH RBP
+1000b257f  MOV RBP,RSP
+1000b2582  PUSH RBX
+1000b2583  PUSH RAX
+1000b2584  MOV RBX,RDI
+1000b2587  LEA RDI,[RBX + 0x140]
+1000b258e  MOV ESI,0x2
+1000b2593  CALL 0x100018142   ; -> 100018142 Shutdown
+1000b2598  MOV RAX,qword ptr [RBX]
+1000b259b  MOV ESI,0x3e8
+1000b25a0  MOV RDI,RBX
+1000b25a3  CALL qword ptr [RAX + 0x10]
+1000b25a6  MOV RDI,qword ptr [RBX + 0x138]
+1000b25ad  TEST RDI,RDI
+1000b25b0  JZ 0x1000b25da   ; -> 1000b25da LAB_1000b25da
+1000b25b2  MOV RAX,qword ptr [RDI]
+1000b25b5  MOV ESI,0x3e8
+1000b25ba  CALL qword ptr [RAX + 0x10]
+1000b25bd  MOV RDI,qword ptr [RBX + 0x138]
+1000b25c4  TEST RDI,RDI
+1000b25c7  JZ 0x1000b25cf   ; -> 1000b25cf LAB_1000b25cf
+1000b25c9  MOV RAX,qword ptr [RDI]
+1000b25cc  CALL qword ptr [RAX + 0x8]
+1000b25cf  MOV qword ptr [RBX + 0x138],0x0
+1000b25da  MOV RDI,qword ptr [RBX + 0x128]
+1000b25e1  TEST RDI,RDI
+1000b25e4  JZ 0x1000b260e   ; -> 1000b260e LAB_1000b260e
+1000b25e6  MOV RAX,qword ptr [RDI]
+1000b25e9  MOV ESI,0x3e8
+1000b25ee  CALL qword ptr [RAX + 0x10]
+1000b25f1  MOV RDI,qword ptr [RBX + 0x128]
+1000b25f8  TEST RDI,RDI
+1000b25fb  JZ 0x1000b2603   ; -> 1000b2603 LAB_1000b2603
+1000b25fd  MOV RAX,qword ptr [RDI]
+1000b2600  CALL qword ptr [RAX + 0x8]
+1000b2603  MOV qword ptr [RBX + 0x128],0x0
+1000b260e  MOV RDI,qword ptr [RBX + 0x130]
+1000b2615  TEST RDI,RDI
+1000b2618  JZ 0x1000b2642   ; -> 1000b2642 LAB_1000b2642
+1000b261a  MOV RAX,qword ptr [RDI]
+1000b261d  MOV ESI,0x3e8
+1000b2622  CALL qword ptr [RAX + 0x10]
+1000b2625  MOV RDI,qword ptr [RBX + 0x130]
+1000b262c  TEST RDI,RDI
+1000b262f  JZ 0x1000b2637   ; -> 1000b2637 LAB_1000b2637
+1000b2631  MOV RAX,qword ptr [RDI]
+1000b2634  CALL qword ptr [RAX + 0x8]
+1000b2637  MOV qword ptr [RBX + 0x130],0x0
+1000b2642  MOV RDI,qword ptr [RBX + 0x120]
+1000b2649  TEST RDI,RDI
+1000b264c  JZ 0x1000b2676   ; -> 1000b2676 LAB_1000b2676
+1000b264e  MOV RAX,qword ptr [RDI]
+1000b2651  MOV ESI,0x1388
+1000b2656  CALL qword ptr [RAX + 0x10]
+1000b2659  MOV RDI,qword ptr [RBX + 0x120]
+1000b2660  TEST RDI,RDI
+1000b2663  JZ 0x1000b266b   ; -> 1000b266b LAB_1000b266b
+1000b2665  MOV RAX,qword ptr [RDI]
+1000b2668  CALL qword ptr [RAX + 0x8]
+1000b266b  MOV qword ptr [RBX + 0x120],0x0
+1000b2676  ADD RSP,0x8
+1000b267a  POP RBX
+1000b267b  POP RBP
+1000b267c  RET
+1000b267e  PUSH RBP
+1000b267f  MOV RBP,RSP
+1000b2682  POP RBP
+1000b2683  JMP 0x1000b24c6   ; -> 1000b24c6 ~NetDiscoveryAgent
+1000b2688  PUSH RBP
+1000b2689  MOV RBP,RSP
+1000b268c  PUSH R14
+1000b268e  PUSH RBX
+1000b268f  MOV RBX,RDI
+1000b2692  CALL 0x1000b24c6   ; -> 1000b24c6 ~NetDiscoveryAgent
+1000b2697  MOV RDI,RBX
+1000b269a  POP RBX
+1000b269b  POP R14
+1000b269d  POP RBP
+1000b269e  JMP 0x1003b6b48   ; -> 1003b6b48 operator.delete
+1000b26b6  PUSH RBP
+1000b26b7  MOV RBP,RSP
+1000b26ba  MOV dword ptr [RDI + 0x2b8],0x0
+1000b26c4  MOV AL,0x1
+1000b26c6  POP RBP
+1000b26c7  RET
+1000b26c8  PUSH RBP
+1000b26c9  MOV RBP,RSP
+1000b26cc  MOV AL,0x1
+1000b26ce  POP RBP
+1000b26cf  RET
+1000b26d0  PUSH RBP
+1000b26d1  MOV RBP,RSP
+1000b26d4  PUSH R15
+1000b26d6  PUSH R14
+1000b26d8  PUSH R13
+1000b26da  PUSH R12
+1000b26dc  PUSH RBX
+1000b26dd  SUB RSP,0x1d8
+1000b26e4  MOV R14,RDI
+1000b26e7  MOV RAX,qword ptr [0x1004ce130]   ; -> 1004ce130 PTR____stack_chk_guard_1004ce130
+1000b26ee  MOV RAX,qword ptr [RAX]   ; -> 100701268 ___stack_chk_guard
+1000b26f1  MOV qword ptr [RBP + -0x30],RAX   ; -> Stack[-0x38]
+1000b26f5  LEA RDI,[0x10040aa62]   ; -> 10040aa62 s_NetDiscoverAgent::HandleTimeoutE_10040aa62
+1000b26fc  XOR EAX,EAX
+1000b26fe  CALL 0x1000272e8   ; -> 1000272e8 TraceSimple
+1000b2703  LEA RDI,[R14 + 0x140]
+1000b270a  LEA RSI,[RBP + -0x94]   ; -> Stack[-0x9c]
+1000b2711  CALL 0x1000181b6   ; -> 1000181b6 Accept
+1000b2716  MOV R15,RAX
+1000b2719  TEST R15,R15
+1000b271c  JZ 0x1000b2882   ; -> 1000b2882 LAB_1000b2882
+1000b2722  MOV dword ptr [R14 + 0x2b8],0x0
+1000b272d  LEA RBX,[RBP + -0x88]   ; -> Stack[-0x90]
+1000b2734  MOV qword ptr [RBX],0x0   ; -> Stack[-0x90]
+1000b273b  MOV EDX,0x8
+1000b2740  XOR ECX,ECX
+1000b2742  MOV R8D,0x5
+1000b2748  XOR R9D,R9D
+1000b274b  MOV RDI,R15
+1000b274e  MOV RSI,RBX
+1000b2751  CALL 0x10001893a   ; -> 10001893a RecvWithTimeout
+1000b2756  LEA RSI,[0x10040aaed]   ; -> 10040aaed s_DRIDPROP_10040aaed
+1000b275d  MOV EDX,0x8
+1000b2762  MOV RDI,RBX
+1000b2765  CALL 0x1003b710c   ; -> 1003b710c _strncmp
+1000b276a  TEST EAX,EAX
+1000b276c  MOV qword ptr [RBP + -0xc8],R14   ; -> Stack[-0xd0]
+1000b2773  MOV qword ptr [RBP + -0xd0],R15   ; -> Stack[-0xd8]
+1000b277a  JZ 0x1000b2915   ; -> 1000b2915 LAB_1000b2915
+1000b2780  LEA RSI,[0x100405eec]   ; -> 100405eec s_DRINASD_100405eec
+1000b2787  LEA RDI,[RBP + -0x88]   ; -> Stack[-0x90]
+1000b278e  MOV EDX,0x8
+1000b2793  CALL 0x1003b710c   ; -> 1003b710c _strncmp
+1000b2798  TEST EAX,EAX
+1000b279a  JZ 0x1000b28d2   ; -> 1000b28d2 LAB_1000b28d2
+1000b27a0  LEA RSI,[0x100405efd]   ; -> 100405efd s_DRINASDL_100405efd
+1000b27a7  LEA RDI,[RBP + -0x88]   ; -> Stack[-0x90]
+1000b27ae  MOV EDX,0x8
+1000b27b3  CALL 0x1003b710c   ; -> 1003b710c _strncmp
+1000b27b8  TEST EAX,EAX
+1000b27ba  JZ 0x1000b28d2   ; -> 1000b28d2 LAB_1000b28d2
+1000b27c0  LEA RSI,[0x10040ab39]   ; -> 10040ab39 s_DRINASD4_10040ab39
+1000b27c7  LEA RDI,[RBP + -0x88]   ; -> Stack[-0x90]
+1000b27ce  MOV EDX,0x8
+1000b27d3  CALL 0x1003b710c   ; -> 1003b710c _strncmp
+1000b27d8  TEST EAX,EAX
+1000b27da  JZ 0x1000b2a4f   ; -> 1000b2a4f LAB_1000b2a4f
+1000b27e0  LEA RSI,[0x10040ab42]   ; -> 10040ab42 s_FUGINASD_10040ab42
+1000b27e7  LEA RDI,[RBP + -0x88]   ; -> Stack[-0x90]
+1000b27ee  MOV EDX,0x8
+1000b27f3  CALL 0x1003b710c   ; -> 1003b710c _strncmp
+1000b27f8  TEST EAX,EAX
+1000b27fa  JZ 0x1000b29fd   ; -> 1000b29fd LAB_1000b29fd
+1000b2800  LEA RSI,[0x10040ab4b]   ; -> 10040ab4b s_B800FSID_10040ab4b
+1000b2807  LEA RDI,[RBP + -0x88]   ; -> Stack[-0x90]
+1000b280e  MOV EDX,0x8
+1000b2813  CALL 0x1003b710c   ; -> 1003b710c _strncmp
+1000b2818  TEST EAX,EAX
+1000b281a  JZ 0x1000b29fd   ; -> 1000b29fd LAB_1000b29fd
+1000b2820  LEA RSI,[0x1004007d1]   ; -> 1004007d1 s_GORTMGMT_1004007d1
+1000b2827  LEA RDI,[RBP + -0x88]   ; -> Stack[-0x90]
+1000b282e  MOV EDX,0x8
+1000b2833  CALL 0x1003b710c   ; -> 1003b710c _strncmp
+1000b2838  TEST EAX,EAX
+1000b283a  JZ 0x1000b2ad0   ; -> 1000b2ad0 LAB_1000b2ad0
+1000b2840  LEA RSI,[0x100405ef4]   ; -> 100405ef4 s_DRINETTM_100405ef4
+1000b2847  LEA RDI,[RBP + -0x88]   ; -> Stack[-0x90]
+1000b284e  MOV EDX,0x8
+1000b2853  CALL 0x1003b710c   ; -> 1003b710c _strncmp
+1000b2858  TEST EAX,EAX
+

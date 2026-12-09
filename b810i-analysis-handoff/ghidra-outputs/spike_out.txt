@@ -1,0 +1,5 @@
+STRING DRINETTM @ 000b674c value=DRINETTM
+  ref from 000999f0 in _ZN17DiscoveryListener18ListenForBroadcastEv @ 00099900
+
+===== FUNCTION _ZN17DiscoveryListener18ListenForBroadcastEv @ 00099900 =====
+<decompile failed: >

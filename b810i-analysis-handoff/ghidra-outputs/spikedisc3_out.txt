@@ -1,0 +1,1404 @@
+===== @ 000978b8 =====
+000978b8  stmdb sp!,{r4,r5,r6,r7,r8,r9,r10,r11,lr}
+000978bc  movw r2,#0x136
+000978c0  cpy r4,r1
+000978c4  sub sp,sp,#0x124
+000978c8  cpy r5,r0
+000978cc  cpy r0,r1
+000978d0  mov r1,#0x0
+000978d4  bl 0x000229dc   ; -> 000229dc
+000978d8  ldr r3,[0x98004]   ; -> 00098004
+000978dc  mov r12,#0x1
+000978e0  mov r2,#0x0
+000978e4  add r3,pc,r3
+000978e8  ldmia r3!,{r0,r1}   ; -> 000b639c   ; -> 000b63a0   ; -> 000b63a4
+000978ec  mov lr,#0x29
+000978f0  str r0,[r4,#0x0]
+000978f4  add r0,r4,#0xd
+000978f8  str r1,[r4,#0x4]
+000978fc  strb lr,[r4,#0x9]
+00097900  mov r1,#0x100
+00097904  strb r12,[r4,#0x8]
+00097908  add r9,r4,#0x118
+0009790c  strb r12,[r4,#0xa]
+00097910  strb r2,[r4,#0xb]
+00097914  strb r2,[r4,#0xc]
+00097918  bl 0x0005c404   ; -> 0005c404
+0009791c  ldr r3,[0x98008]   ; -> 00098008
+00097920  add r3,pc,r3
+00097924  str r3,[sp,#0x10]   ; -> 000cd000   ; -> Stack[-0x138]
+00097928  cmp r0,#0x0
+0009792c  ldreq r3,[r4,#0x10d]
+00097930  orreq r3,r3,#0x4
+00097934  streq r3,[r4,#0x10d]   ; -> 000cd004
+00097938  ldrb r3,[r4,#0x115]
+0009793c  cmp r3,#0x0
+00097940  moveq r8,#0x2
+00097944  moveq r6,#0x1
+00097948  addeq r7,r9,r8
+0009794c  bne 0x00097978   ; -> 00097978
+00097950  cpy r2,r8
+00097954  cpy r1,r7
+00097958  cpy r0,r5
+0009795c  bl 0x00097654   ; -> 00097654
+00097960  strb r0,[r4,#0x115]
+00097964  cpy r0,r6
+00097968  bl 0x00022d30   ; -> 00022d30
+0009796c  ldrb r3,[r4,#0x115]
+00097970  cmp r3,#0x0
+00097974  beq 0x00097950   ; -> 00097950
+00097978  ldr r1,[r4,#0x111]
+0009797c  mov r8,#0x0
+00097980  ldr r3,[r4,#0x9]
+00097984  mov r0,#0x18
+00097988  ldr r12,[r4,#0x10d]
+0009798c  rev r1,r1
+00097990  ldr r2,[r4,#0x11a]
+00097994  rev r3,r3
+00097998  str r1,[r4,#0x111]
+0009799c  rev r12,r12
+000979a0  add r1,r4,#0x124
+000979a4  str r3,[r4,#0x9]
+000979a8  rev r2,r2
+000979ac  str r12,[r4,#0x10d]
+000979b0  add r3,r9,#0x2
+000979b4  str r2,[r4,#0x11a]
+000979b8  add r12,r1,#0x2
+000979bc  strb r0,[r4,#0x119]
+000979c0  cpy r7,r4
+000979c4  strb r8,[r4,#0x116]
+000979c8  cpy r6,r4
+000979cc  strb r8,[r4,#0x117]
+000979d0  mov r2,#0x2
+000979d4  strb r8,[r4,#0x118]
+000979d8  cpy r0,r5
+000979dc  str r1,[sp,#0x14]   ; -> Stack[-0x134]
+000979e0  cpy r1,r3
+000979e4  ldrh lr,[r9,#0x6]
+000979e8  cpy r11,r2
+000979ec  add r10,sp,#0x28
+000979f0  rev16 lr,lr
+000979f4  strh lr,[r9,#0x6]
+000979f8  ldr r3,[r4,#0x120]
+000979fc  rev r3,r3
+00097a00  str r3,[r7,#0x120]!
+00097a04  ldrh r3,[r7,#0x4]
+00097a08  rev16 r3,r3
+00097a0c  strh r3,[r7,#0x4]
+00097a10  ldr r3,[r4,#0x126]
+00097a14  rev r3,r3
+00097a18  str r3,[r4,#0x126]
+00097a1c  ldrh r3,[r12,#0x4]
+00097a20  rev16 r3,r3
+00097a24  strh r3,[r12,#0x4]
+00097a28  add r12,sp,#0x30
+00097a2c  ldr r3,[r4,#0x12c]
+00097a30  str r12,[sp,#0xc]   ; -> Stack[-0x13c]
+00097a34  rev r3,r3
+00097a38  str r3,[r6,#0x12c]!
+00097a3c  ldrh r3,[r6,#0x4]
+00097a40  rev16 r3,r3
+00097a44  strh r3,[r6,#0x4]
+00097a48  bl 0x00097654   ; -> 00097654
+00097a4c  mov r3,#0x3
+00097a50  strb r3,[r4,#0x132]
+00097a54  mov r2,#0x4
+00097a58  strb r3,[r4,#0x133]
+00097a5c  cpy r1,r8
+00097a60  ldr r3,[0x9800c]   ; -> 0009800c
+00097a64  strb r11,[r4,#0x134]
+00097a68  str r2,[sp,#0x0]   ; -> Stack[-0x148]
+00097a6c  add r3,pc,r3   ; -> 000b63a8
+00097a70  strb r0,[r4,#0x115]
+00097a74  add r0,r5,#0x38
+00097a78  ldr r2,[r5,#0x3c]
+00097a7c  bl 0x0002285c   ; -> 0002285c
+00097a80  ldr r1,[0x98010]   ; -> 00098010
+00097a84  ldr r12,[sp,#0xc]   ; -> Stack[-0x13c]
+00097a88  cpy r0,r11
+00097a8c  cpy r2,r10
+00097a90  str r8,[sp,#0x2c]   ; -> Stack[-0x11c]
+00097a94  add r1,pc,r1   ; -> 000ac15c
+00097a98  strb r8,[sp,#0x30]   ; -> Stack[-0x118]
+00097a9c  str r12,[sp,#0x28]   ; -> Stack[-0x120]
+00097aa0  bl 0x000585a4   ; -> 000585a4
+00097aa4  cpy r0,r10
+00097aa8  add r1,sp,#0x24
+00097aac  bl 0x00056d4c   ; -> 00056d4c
+00097ab0  ldrb r2,[r4,#0x115]
+00097ab4  mvn r0,#0x76
+00097ab8  ldr r8,[r4,#0x11a]
+00097abc  mov r1,#0x13
+00097ac0  strb r0,[r4,#0x12a]
+00097ac4  mov lr,#0x13
+00097ac8  ldr r3,[sp,#0x24]   ; -> Stack[-0x124]
+00097acc  cmp r2,#0x0
+00097ad0  str r3,[r4,#0x126]
+00097ad4  mvn r12,#0x76
+00097ad8  strb r1,[r4,#0x12b]
+00097adc  rev r3,r3
+00097ae0  mov r1,#0x0
+00097ae4  movne r2,#0x3
+00097ae8  strbne r2,[r4,#0x115]
+00097aec  str r2,[sp,#0x18]   ; -> Stack[-0x130]
+00097af0  ldr r2,[sp,#0x14]   ; -> Stack[-0x134]
+00097af4  add r0,r2,#0x2
+00097af8  rev r2,r8
+00097afc  str r2,[r4,#0x11a]
+00097b00  ldrh r2,[r9,#0x6]
+00097b04  rev16 r2,r2
+00097b08  strh r2,[r9,#0x6]
+00097b0c  ldr r2,[r4,#0x120]
+00097b10  rev r2,r2
+00097b14  str r2,[r4,#0x120]
+00097b18  ldrh r2,[r7,#0x4]
+00097b1c  rev16 r2,r2
+00097b20  strh r2,[r7,#0x4]
+00097b24  str r3,[r4,#0x126]
+00097b28  strb lr,[r0,#0x4]
+00097b2c  strb r12,[r0,#0x5]
+00097b30  ldr r2,[r4,#0x12c]
+00097b34  ldr r3,[0x98014]   ; -> 00098014
+00097b38  rev r2,r2
+00097b3c  str r2,[r4,#0x12c]
+00097b40  ldrh r2,[r6,#0x4]
+00097b44  rev16 r2,r2
+00097b48  strh r2,[r6,#0x4]
+00097b4c  ldr r2,[sp,#0x10]   ; -> 000cd000   ; -> Stack[-0x138]
+00097b50  ldr r3,[r2,r3]   ; -> 000cd59c
+00097b54  ldrb r3,[r3,#0x0]   ; -> 000e2f14
+00097b58  cmp r3,r1
+00097b5c  bne 0x00097b80   ; -> 00097b80
+00097b60  ldr r0,[sp,#0x28]   ; -> Stack[-0x120]
+00097b64  ldr r3,[sp,#0xc]   ; -> Stack[-0x13c]
+00097b68  cmp r0,r3
+00097b6c  beq 0x00097b74   ; -> 00097b74
+00097b70  bl 0x00022b68   ; -> 00022b68
+00097b74  ldr r0,[sp,#0x18]   ; -> Stack[-0x130]
+00097b78  add sp,sp,#0x124
+00097b7c  ldmia sp!,{r4,r5,r6,r7,r8,r9,r10,r11,pc}
+00097b80  ldr r2,[0x98018]   ; -> 00098018
+00097b84  add r3,sp,#0x48
+00097b88  ldr r10,[0x9801c]   ; -> 0009801c
+00097b8c  mov r6,#0x18
+00097b90  str r3,[sp,#0x14]   ; -> Stack[-0x134]
+00097b94  add r2,pc,r2
+00097b98  str r2,[sp,#0x10]   ; -> 000a5308   ; -> Stack[-0x138]
+00097b9c  add r10,pc,r10
+00097ba0  str r1,[sp,#0x44]   ; -> Stack[-0x104]
+00097ba4  add r7,sp,#0xa0
+00097ba8  strb r1,[sp,#0x48]   ; -> Stack[-0x100]
+00097bac  mvn r11,#0x80000000
+00097bb0  str r3,[sp,#0x40]   ; -> Stack[-0x108]
+00097bb4  add r9,sp,#0x40
+00097bb8  b 0x00097bf0   ; -> 00097bf0
+00097bbc  cpy r1,r7
+00097bc0  cpy r0,r9
+00097bc4  bl 0x00022b8c   ; -> 00022b8c
+00097bc8  cmp r6,#0x0
+00097bcc  beq 0x00097c34   ; -> 00097c34
+00097bd0  ldr r3,[sp,#0x44]   ; -> Stack[-0x104]
+00097bd4  cmn r3,#0x80000001
+00097bd8  beq 0x00097f84   ; -> 00097f84
+00097bdc  mov r2,#0x1
+00097be0  cpy r0,r9
+00097be4  ldr r1,[sp,#0x10]   ; -> 000a5308   ; -> Stack[-0x138]
+00097be8  bl 0x00022b8c   ; -> 00022b8c
+00097bec  sub r6,r6,#0x8
+00097bf0  mov r3,#0xff
+00097bf4  cpy r1,r10   ; -> 000aaed0
+00097bf8  and r2,r8,r3, lsl r6
+00097bfc  cpy r0,r7
+00097c00  mov r2,r2, lsr r6
+00097c04  uxtb r2,r2
+00097c08  bl 0x00022ee0   ; -> 00022ee0
+00097c0c  cpy r0,r7
+00097c10  bl 0x00022e74   ; -> 00022e74
+00097c14  ldr r3,[sp,#0x44]   ; -> Stack[-0x104]
+00097c18  sub r3,r11,r3
+00097c1c  cmp r0,r3
+00097c20  cpy r2,r0
+00097c24  bls 0x00097bbc   ; -> 00097bbc
+00097c28  ldr r0,[0x98020]   ; -> 00098020
+00097c2c  add r0,pc,r0   ; -> 000a7424
+00097c30  bl 0x000228f8   ; -> 000228f8
+00097c34  ldr r0,[0x98024]   ; -> 00098024
+00097c38  ldr r2,[r5,#0x8]
+00097c3c  ldr r1,[sp,#0x40]   ; -> Stack[-0x108]
+00097c40  add r0,pc,r0   ; -> 000b63b0
+00097c44  bl 0x00043bac   ; -> 00043bac
+00097c48  ldr r0,[sp,#0x40]   ; -> Stack[-0x108]
+00097c4c  ldr r3,[sp,#0x14]   ; -> Stack[-0x134]
+00097c50  cmp r0,r3
+00097c54  beq 0x00097c5c   ; -> 00097c5c
+00097c58  bl 0x00022b68   ; -> 00022b68
+00097c5c  add r3,sp,#0x60
+00097c60  mov r6,#0x18
+00097c64  cpy r1,r3
+00097c68  add r7,sp,#0xc0
+00097c6c  str r3,[sp,#0x1c]   ; -> Stack[-0x12c]
+00097c70  mvn r9,#0x80000000
+00097c74  ldr r3,[0x98028]   ; -> 00098028
+00097c78  add r8,sp,#0x58
+00097c7c  ldr r2,[r4,#0x120]
+00097c80  mov r11,#0x1
+00097c84  ldr r10,[0x9802c]   ; -> 0009802c
+00097c88  add r3,pc,r3
+00097c8c  str r3,[sp,#0x14]   ; -> 000aaed0   ; -> Stack[-0x134]
+00097c90  rev r2,r2
+00097c94  mov r3,#0x0
+00097c98  str r2,[sp,#0x10]   ; -> Stack[-0x138]
+00097c9c  add r10,pc,r10
+00097ca0  str r1,[sp,#0x58]   ; -> Stack[-0xf0]
+00097ca4  str r3,[sp,#0x5c]   ; -> Stack[-0xec]
+00097ca8  strb r3,[sp,#0x60]   ; -> Stack[-0xe8]
+00097cac  b 0x00097ce4   ; -> 00097ce4
+00097cb0  cpy r1,r7
+00097cb4  cpy r0,r8
+00097cb8  bl 0x00022b8c   ; -> 00022b8c
+00097cbc  cmp r6,#0x0
+00097cc0  beq 0x00097d2c   ; -> 00097d2c
+00097cc4  ldr r3,[sp,#0x5c]   ; -> Stack[-0xec]
+00097cc8  cmn r3,#0x80000001
+00097ccc  beq 0x00097fa8   ; -> 00097fa8
+00097cd0  cpy r2,r11
+00097cd4  cpy r1,r10   ; -> 000a5308
+00097cd8  cpy r0,r8
+00097cdc  bl 0x00022b8c   ; -> 00022b8c
+00097ce0  sub r6,r6,#0x8
+00097ce4  ldr r3,[sp,#0x10]   ; -> Stack[-0x138]
+00097ce8  mov r2,#0xff
+00097cec  ldr r1,[sp,#0x14]   ; -> 000aaed0   ; -> Stack[-0x134]
+00097cf0  cpy r0,r7
+00097cf4  and r2,r3,r2, lsl r6
+00097cf8  mov r2,r2, lsr r6
+00097cfc  uxtb r2,r2
+00097d00  bl 0x00022ee0   ; -> 00022ee0
+00097d04  cpy r0,r7
+00097d08  bl 0x00022e74   ; -> 00022e74
+00097d0c  ldr r3,[sp,#0x5c]   ; -> Stack[-0xec]
+00097d10  sub r3,r9,r3
+00097d14  cmp r0,r3
+00097d18  cpy r2,r0
+00097d1c  bls 0x00097cb0   ; -> 00097cb0
+00097d20  ldr r0,[0x98030]   ; -> 00098030
+00097d24  add r0,pc,r0   ; -> 000a7424
+00097d28  bl 0x000228f8   ; -> 000228f8
+00097d2c  ldr r0,[0x98034]   ; -> 00098034
+00097d30  ldr r2,[r5,#0x20]
+00097d34  ldr r1,[sp,#0x58]   ; -> Stack[-0xf0]
+00097d38  add r0,pc,r0   ; -> 000b63b0
+00097d3c  bl 0x00043bac   ; -> 00043bac
+00097d40  ldr r0,[sp,#0x58]   ; -> Stack[-0xf0]
+00097d44  ldr r3,[sp,#0x1c]   ; -> Stack[-0x12c]
+00097d48  cmp r0,r3
+00097d4c  beq 0x00097d54   ; -> 00097d54
+00097d50  bl 0x00022b68   ; -> 00022b68
+00097d54  add r3,sp,#0x78
+00097d58  mov r6,#0x18
+00097d5c  cpy r1,r3
+00097d60  add r7,sp,#0xe0
+00097d64  str r3,[sp,#0x1c]   ; -> Stack[-0x12c]
+00097d68  mvn r9,#0x80000000
+00097d6c  ldr r3,[0x98038]   ; -> 00098038
+00097d70  add r8,sp,#0x70
+00097d74  ldr r2,[r4,#0x126]
+00097d78  mov r11,#0x1
+00097d7c  ldr r10,[0x9803c]   ; -> 0009803c
+00097d80  add r3,pc,r3
+00097d84  str r3,[sp,#0x14]   ; -> 000aaed0   ; -> Stack[-0x134]
+00097d88  rev r2,r2
+00097d8c  mov r3,#0x0
+00097d90  str r2,[sp,#0x10]   ; -> Stack[-0x138]
+00097d94  add r10,pc,r10
+00097d98  str r1,[sp,#0x70]   ; -> Stack[-0xd8]
+00097d9c  str r3,[sp,#0x74]   ; -> Stack[-0xd4]
+00097da0  strb r3,[sp,#0x78]   ; -> Stack[-0xd0]
+00097da4  b 0x00097ddc   ; -> 00097ddc
+00097da8  cpy r1,r7
+00097dac  cpy r0,r8
+00097db0  bl 0x00022b8c   ; -> 00022b8c
+00097db4  cmp r6,#0x0
+00097db8  beq 0x00097e24   ; -> 00097e24
+00097dbc  ldr r3,[sp,#0x74]   ; -> Stack[-0xd4]
+00097dc0  cmn r3,#0x80000001
+00097dc4  beq 0x00097fcc   ; -> 00097fcc
+00097dc8  cpy r2,r11
+00097dcc  cpy r1,r10   ; -> 000a5308
+00097dd0  cpy r0,r8
+00097dd4  bl 0x00022b8c   ; -> 00022b8c
+00097dd8  sub r6,r6,#0x8
+00097ddc  ldr r3,[sp,#0x10]   ; -> Stack[-0x138]
+00097de0  mov r2,#0xff
+00097de4  ldr r1,[sp,#0x14]   ; -> 000aaed0   ; -> Stack[-0x134]
+00097de8  cpy r0,r7
+00097dec  and r2,r3,r2, lsl r6
+00097df0  mov r2,r2, lsr r6
+00097df4  uxtb r2,r2
+00097df8  bl 0x00022ee0   ; -> 00022ee0
+00097dfc  cpy r0,r7
+00097e00  bl 0x00022e74   ; -> 00022e74
+00097e04  ldr r3,[sp,#0x74]   ; -> Stack[-0xd4]
+00097e08  sub r3,r9,r3
+00097e0c  cmp r0,r3
+00097e10  cpy r2,r0
+00097e14  bls 0x00097da8   ; -> 00097da8
+00097e18  ldr r0,[0x98040]   ; -> 00098040
+00097e1c  add r0,pc,r0   ; -> 000a7424
+00097e20  bl 0x000228f8   ; -> 000228f8
+00097e24  ldr r0,[0x98044]   ; -> 00098044
+00097e28  ldr r2,[r5,#0x38]
+00097e2c  ldr r1,[sp,#0x70]   ; -> Stack[-0xd8]
+00097e30  add r0,pc,r0   ; -> 000b63b0
+00097e34  bl 0x00043bac   ; -> 00043bac
+00097e38  ldr r0,[sp,#0x70]   ; -> Stack[-0xd8]
+00097e3c  ldr r3,[sp,#0x1c]   ; -> Stack[-0x12c]
+00097e40  cmp r0,r3
+00097e44  beq 0x00097e4c   ; -> 00097e4c
+00097e48  bl 0x00022b68   ; -> 00022b68
+00097e4c  add r3,sp,#0x90
+00097e50  mov r6,#0x18
+00097e54  cpy r1,r3
+00097e58  add r7,sp,#0x100
+00097e5c  str r3,[sp,#0x1c]   ; -> Stack[-0x12c]
+00097e60  mvn r9,#0x80000000
+00097e64  ldr r3,[0x98048]   ; -> 00098048
+00097e68  add r8,sp,#0x88
+00097e6c  ldr r2,[r4,#0x12c]
+00097e70  mov r11,#0x1
+00097e74  ldr r10,[0x9804c]   ; -> 0009804c
+00097e78  add r3,pc,r3
+00097e7c  str r3,[sp,#0x14]   ; -> 000aaed0   ; -> Stack[-0x134]
+00097e80  rev r2,r2
+00097e84  mov r3,#0x0
+00097e88  str r2,[sp,#0x10]   ; -> Stack[-0x138]
+00097e8c  add r10,pc,r10
+00097e90  str r1,[sp,#0x88]   ; -> Stack[-0xc0]
+00097e94  str r3,[sp,#0x8c]   ; -> Stack[-0xbc]
+00097e98  strb r3,[sp,#0x90]   ; -> Stack[-0xb8]
+00097e9c  b 0x00097ed4   ; -> 00097ed4
+00097ea0  cpy r1,r7
+00097ea4  cpy r0,r8
+00097ea8  bl 0x00022b8c   ; -> 00022b8c
+00097eac  cmp r6,#0x0
+00097eb0  beq 0x00097f1c   ; -> 00097f1c
+00097eb4  ldr r3,[sp,#0x8c]   ; -> Stack[-0xbc]
+00097eb8  cmn r3,#0x80000001
+00097ebc  beq 0x00097ff0   ; -> 00097ff0
+00097ec0  cpy r2,r11
+00097ec4  cpy r1,r10   ; -> 000a5308
+00097ec8  cpy r0,r8
+00097ecc  bl 0x00022b8c   ; -> 00022b8c
+00097ed0  sub r6,r6,#0x8
+00097ed4  ldr r3,[sp,#0x10]   ; -> Stack[-0x138]
+00097ed8  mov r2,#0xff
+00097edc  ldr r1,[sp,#0x14]   ; -> 000aaed0   ; -> Stack[-0x134]
+00097ee0  cpy r0,r7
+00097ee4  and r2,r3,r2, lsl r6
+00097ee8  mov r2,r2, lsr r6
+00097eec  uxtb r2,r2
+00097ef0  bl 0x00022ee0   ; -> 00022ee0
+00097ef4  cpy r0,r7
+00097ef8  bl 0x00022e74   ; -> 00022e74
+00097efc  ldr r3,[sp,#0x8c]   ; -> Stack[-0xbc]
+00097f00  sub r3,r9,r3
+00097f04  cmp r0,r3
+00097f08  cpy r2,r0
+00097f0c  bls 0x00097ea0   ; -> 00097ea0
+00097f10  ldr r0,[0x98050]   ; -> 00098050
+00097f14  add r0,pc,r0   ; -> 000a7424
+00097f18  bl 0x000228f8   ; -> 000228f8
+00097f1c  ldr r0,[0x98054]   ; -> 00098054
+00097f20  ldr r2,[r5,#0x50]
+00097f24  ldr r1,[sp,#0x88]   ; -> Stack[-0xc0]
+00097f28  add r0,pc,r0   ; -> 000b63b0
+00097f2c  bl 0x00043bac   ; -> 00043bac
+00097f30  ldr r0,[sp,#0x88]   ; -> Stack[-0xc0]
+00097f34  ldr r3,[sp,#0x1c]   ; -> Stack[-0x12c]
+00097f38  cmp r0,r3
+00097f3c  beq 0x00097f44   ; -> 00097f44
+00097f40  bl 0x00022b68   ; -> 00022b68
+00097f44  ldr r0,[0x98058]   ; -> 00098058
+00097f48  ldrb r1,[r4,#0x115]
+00097f4c  add r0,pc,r0   ; -> 000b63dc
+00097f50  bl 0x00043bac   ; -> 00043bac
+00097f54  b 0x00097b60   ; -> 00097b60
+00097f84  ldr r0,[0x9805c]   ; -> 0009805c
+00097f88  add r0,pc,r0   ; -> 000a7424
+00097f8c  bl 0x000228f8   ; -> 000228f8
+00097fa8  ldr r0,[0x98060]   ; -> 00098060
+00097fac  add r0,pc,r0   ; -> 000a7424
+00097fb0  bl 0x000228f8   ; -> 000228f8
+00097fcc  ldr r0,[0x98064]   ; -> 00098064
+00097fd0  add r0,pc,r0   ; -> 000a7424
+00097fd4  bl 0x000228f8   ; -> 000228f8
+00097ff0  ldr r0,[0x98068]   ; -> 00098068
+00097ff4  add r0,pc,r0   ; -> 000a7424
+00097ff8  bl 0x000228f8   ; -> 000228f8
+0009806c  cmp r3,#0x0
+00098070  stmdb sp!,{r4,r5,r6,r7,r8,r9,r10,r11,lr}
+00098074  ldr r0,[0x98480]   ; -> 00098480
+00098078  sub sp,sp,#0x13c
+0009807c  add r0,pc,r0   ; -> 000cd000
+00098080  str r0,[sp,#0x48]   ; -> 000cd000   ; -> Stack[-0x118]
+00098084  ble 0x000982e0   ; -> 000982e0
+00098088  str r3,[sp,#0x30]   ; -> Stack[-0x130]
+0009808c  mov r10,#0x0
+00098090  ldr r3,[0x98484]   ; -> 00098484
+00098094  add r7,sp,#0xa4
+00098098  str r2,[sp,#0x38]   ; -> Stack[-0x128]
+0009809c  add r11,sp,#0x104
+000980a0  str r1,[sp,#0x50]   ; -> Stack[-0x110]
+000980a4  add r3,pc,r3
+000980a8  str r3,[sp,#0x24]   ; -> 000aaff8   ; -> Stack[-0x13c]
+000980ac  ldr r3,[0x98488]   ; -> 00098488
+000980b0  add r3,pc,r3
+000980b4  str r3,[sp,#0x28]   ; -> 000ac15c   ; -> Stack[-0x138]
+000980b8  add r3,sp,#0x124
+000980bc  str r3,[sp,#0x18]   ; -> Stack[-0x148]
+000980c0  ldr r3,[0x9848c]   ; -> 0009848c
+000980c4  add r3,pc,r3
+000980c8  str r3,[sp,#0x40]   ; -> 000aaed0   ; -> Stack[-0x120]
+000980cc  ldr r3,[0x98490]   ; -> 00098490
+000980d0  add r3,pc,r3
+000980d4  str r3,[sp,#0x44]   ; -> 000a5308   ; -> Stack[-0x11c]
+000980d8  add r3,sp,#0x5c
+000980dc  str r3,[sp,#0x2c]   ; -> Stack[-0x134]
+000980e0  ldr r3,[0x98494]   ; -> 00098494
+000980e4  add r3,pc,r3
+000980e8  str r3,[sp,#0x54]   ; -> 000b6448   ; -> Stack[-0x10c]
+000980ec  add r3,sp,#0x64
+000980f0  str r3,[sp,#0x14]   ; -> Stack[-0x14c]
+000980f4  ldr r3,[0x98498]   ; -> 00098498
+000980f8  add r3,pc,r3
+000980fc  str r3,[sp,#0x34]   ; -> 000aaed0   ; -> Stack[-0x12c]
+00098100  mov r4,#0x0
+00098104  mvn r3,#0x0
+00098108  ldr r12,[sp,#0x18]   ; -> Stack[-0x148]
+0009810c  cpy r1,r4
+00098110  mov r2,#0x20
+00098114  cpy r0,r7
+00098118  str r12,[sp,#0x11c]   ; -> Stack[-0x44]
+0009811c  str r3,[sp,#0x114]   ; -> Stack[-0x4c]
+00098120  str r4,[sp,#0x120]   ; -> Stack[-0x40]
+00098124  strb r4,[sp,#0x124]   ; -> Stack[-0x3c]
+00098128  bl 0x000229dc   ; -> 000229dc
+0009812c  ldr r2,[sp,#0x24]   ; -> 000aaff8   ; -> Stack[-0x13c]
+00098130  cpy r3,r10
+00098134  mov r1,#0x10
+00098138  cpy r0,r7
+0009813c  bl 0x00022a54   ; -> 00022a54
+00098140  ldr r3,[sp,#0x14]   ; -> Stack[-0x14c]
+00098144  ldr r2,[sp,#0x2c]   ; -> Stack[-0x134]
+00098148  cpy r0,r10
+0009814c  ldr r1,[sp,#0x28]   ; -> 000ac15c   ; -> Stack[-0x138]
+00098150  str r4,[sp,#0x60]   ; -> Stack[-0x100]
+00098154  strb r4,[sp,#0x64]   ; -> Stack[-0xfc]
+00098158  str r3,[sp,#0x5c]   ; -> Stack[-0x104]
+0009815c  bl 0x000585a4   ; -> 000585a4
+00098160  cmp r0,r4
+00098164  beq 0x0009829c   ; -> 0009829c
+00098168  ldr r3,[0x9849c]   ; -> 0009849c
+0009816c  ldr r2,[sp,#0x48]   ; -> Stack[-0x118]
+00098170  ldr r3,[r2,r3]   ; -> 000cd59c
+00098174  str r3,[sp,#0x3c]   ; -> 000e2f14   ; -> Stack[-0x124]
+00098178  ldrb r3,[r3,#0x0]   ; -> 000e2f14
+0009817c  cmp r3,#0x0
+00098180  beq 0x00098310   ; -> 00098310
+00098184  ldr r3,[sp,#0x38]   ; -> Stack[-0x128]
+00098188  mov r4,#0x18
+0009818c  add r5,sp,#0xc4
+00098190  mov r8,#0xff
+00098194  mvn r9,#0x80000000
+00098198  ldr r3,[r3,#0x0]
+0009819c  add r6,sp,#0x74
+000981a0  str r3,[sp,#0x1c]   ; -> Stack[-0x144]
+000981a4  add r3,sp,#0x7c
+000981a8  str r3,[sp,#0x4c]   ; -> Stack[-0x114]
+000981ac  cpy r2,r3
+000981b0  ldr r3,[0x984a0]   ; -> 000984a0
+000981b4  str r2,[sp,#0x74]   ; -> Stack[-0xec]
+000981b8  add r3,pc,r3
+000981bc  str r3,[sp,#0x20]   ; -> 000a5308   ; -> Stack[-0x140]
+000981c0  mov r3,#0x0
+000981c4  str r3,[sp,#0x78]   ; -> Stack[-0xe8]
+000981c8  strb r3,[sp,#0x7c]   ; -> Stack[-0xe4]
+000981cc  b 0x00098208   ; -> 00098208
+000981d0  cpy r2,r0
+000981d4  cpy r1,r5
+000981d8  cpy r0,r6
+000981dc  bl 0x00022b8c   ; -> 00022b8c
+000981e0  cmp r4,#0x0
+000981e4  beq 0x000982e8   ; -> 000982e8
+000981e8  ldr r3,[sp,#0x78]   ; -> Stack[-0xe8]
+000981ec  cmn r3,#0x80000001
+000981f0  beq 0x0009845c   ; -> 0009845c
+000981f4  mov r2,#0x1
+000981f8  cpy r0,r6
+000981fc  ldr r1,[sp,#0x20]   ; -> 000a5308   ; -> Stack[-0x140]
+00098200  bl 0x00022b8c   ; -> 00022b8c
+00098204  sub r4,r4,#0x8
+00098208  ldr r3,[sp,#0x1c]   ; -> Stack[-0x144]
+0009820c  cpy r0,r5
+00098210  ldr r1,[sp,#0x34]   ; -> 000aaed0   ; -> Stack[-0x12c]
+00098214  and r2,r3,r8, lsl r4
+00098218  mov r2,r2, lsr r4
+0009821c  uxtb r2,r2
+00098220  bl 0x00022ee0   ; -> 00022ee0
+00098224  cpy r0,r5
+00098228  bl 0x00022e74   ; -> 00022e74
+0009822c  ldr r3,[sp,#0x78]   ; -> Stack[-0xe8]
+00098230  sub r3,r9,r3
+00098234  cmp r0,r3
+00098238  bls 0x000981d0   ; -> 000981d0
+0009823c  ldr r0,[0x984a4]   ; -> 000984a4
+00098240  add r0,pc,r0   ; -> 000a7424
+00098244  bl 0x000228f8   ; -> 000228f8
+00098248  ldr r0,[sp,#0x54]   ; -> 000b6448   ; -> Stack[-0x10c]
+0009824c  cpy r2,r10
+00098250  ldr r1,[sp,#0x8c]   ; -> Stack[-0xd4]
+00098254  bl 0x00043bac   ; -> 00043bac
+00098258  ldr r0,[sp,#0x8c]   ; -> Stack[-0xd4]
+0009825c  ldr r3,[sp,#0x20]   ; -> Stack[-0x140]
+00098260  cmp r0,r3
+00098264  beq 0x0009826c   ; -> 0009826c
+00098268  bl 0x00022b68   ; -> 00022b68
+0009826c  mov r12,#0x0
+00098270  movw r2,#0x136
+00098274  mov r3,#0x0
+00098278  cpy r0,r11
+0009827c  str r12,[sp,#0x8]   ; -> Stack[-0x158]
+00098280  ldr r1,[sp,#0x50]   ; -> Stack[-0x110]
+00098284  str r12,[sp,#0x4]   ; -> Stack[-0x15c]
+00098288  str r12,[sp,#0x0]   ; -> Stack[-0x160]
+0009828c  bl 0x00094f94   ; -> 00094f94
+00098290  mov r1,#0x2
+00098294  cpy r0,r11
+00098298  bl 0x00094a10   ; -> 00094a10
+0009829c  ldr r0,[sp,#0x5c]   ; -> Stack[-0x104]
+000982a0  ldr r3,[sp,#0x14]   ; -> Stack[-0x14c]
+000982a4  cmp r0,r3
+000982a8  beq 0x000982b0   ; -> 000982b0
+000982ac  bl 0x00022b68   ; -> 00022b68
+000982b0  mov r1,#0x2
+000982b4  cpy r0,r11
+000982b8  bl 0x00094a10   ; -> 00094a10
+000982bc  ldr r0,[sp,#0x11c]   ; -> Stack[-0x44]
+000982c0  ldr r3,[sp,#0x18]   ; -> Stack[-0x148]
+000982c4  cmp r0,r3
+000982c8  beq 0x000982d0   ; -> 000982d0
+000982cc  bl 0x00022b68   ; -> 00022b68
+000982d0  ldr r3,[sp,#0x30]   ; -> Stack[-0x130]
+000982d4  add r10,r10,#0x1
+000982d8  cmp r3,r10
+000982dc  bne 0x00098100   ; -> 00098100
+000982e0  add sp,sp,#0x13c
+000982e4  ldmia sp!,{r4,r5,r6,r7,r8,r9,r10,r11,pc}
+000982e8  ldr r0,[0x984a8]   ; -> 000984a8
+000982ec  cpy r2,r10
+000982f0  ldr r1,[sp,#0x74]   ; -> Stack[-0xec]
+000982f4  add r0,pc,r0   ; -> 000b6408
+000982f8  bl 0x00043bac   ; -> 00043bac
+000982fc  ldr r0,[sp,#0x74]   ; -> Stack[-0xec]
+00098300  ldr r3,[sp,#0x4c]   ; -> Stack[-0x114]
+00098304  cmp r0,r3
+00098308  beq 0x00098310   ; -> 00098310
+0009830c  bl 0x00022b68   ; -> 00022b68
+00098310  ldr r1,[sp,#0x38]   ; -> Stack[-0x128]
+00098314  mov r3,#0x2
+00098318  cpy r0,r11
+0009831c  ldrh r2,[r1,#0x4]
+00098320  str r7,[sp,#0x0]   ; -> Stack[-0x160]
+00098324  ldr r1,[r1,#0x0]
+00098328  bl 0x000956dc   ; -> 000956dc
+0009832c  cmp r0,#0x0
+00098330  beq 0x00098290   ; -> 00098290
+00098334  ldr r3,[sp,#0x3c]   ; -> Stack[-0x124]
+00098338  ldrb r3,[r3,#0x0]   ; -> 000e2f14
+0009833c  cmp r3,#0x0
+00098340  beq 0x0009826c   ; -> 0009826c
+00098344  ldr r3,[sp,#0x38]   ; -> Stack[-0x128]
+00098348  mov r4,#0x18
+0009834c  add r5,sp,#0xe4
+00098350  mov r8,#0xff
+00098354  mvn r9,#0x80000000
+00098358  ldr r3,[r3,#0x0]
+0009835c  add r6,sp,#0x8c
+00098360  str r3,[sp,#0x1c]   ; -> Stack[-0x144]
+00098364  add r3,sp,#0x94
+00098368  str r3,[sp,#0x20]   ; -> Stack[-0x140]
+0009836c  cpy r2,r3
+00098370  str r2,[sp,#0x8c]   ; -> Stack[-0xd4]
+00098374  mov r3,#0x0
+00098378  str r3,[sp,#0x90]   ; -> Stack[-0xd0]
+0009837c  strb r3,[sp,#0x94]   ; -> Stack[-0xcc]
+00098380  b 0x000983bc   ; -> 000983bc
+00098384  cpy r2,r0
+00098388  cpy r1,r5
+0009838c  cpy r0,r6
+00098390  bl 0x00022b8c   ; -> 00022b8c
+00098394  cmp r4,#0x0
+00098398  beq 0x00098248   ; -> 00098248
+0009839c  ldr r3,[sp,#0x90]   ; -> Stack[-0xd0]
+000983a0  cmn r3,#0x80000001
+000983a4  beq 0x00098468   ; -> 00098468
+000983a8  mov r2,#0x1
+000983ac  cpy r0,r6
+000983b0  ldr r1,[sp,#0x44]   ; -> 000a5308   ; -> Stack[-0x11c]
+000983b4  bl 0x00022b8c   ; -> 00022b8c
+000983b8  sub r4,r4,#0x8
+000983bc  ldr r3,[sp,#0x1c]   ; -> Stack[-0x144]
+000983c0  cpy r0,r5
+000983c4  ldr r1,[sp,#0x40]   ; -> 000aaed0   ; -> Stack[-0x120]
+000983c8  and r2,r3,r8, lsl r4
+000983cc  mov r2,r2, lsr r4
+000983d0  uxtb r2,r2
+000983d4  bl 0x00022ee0   ; -> 00022ee0
+000983d8  cpy r0,r5
+000983dc  bl 0x00022e74   ; -> 00022e74
+000983e0  ldr r3,[sp,#0x90]   ; -> Stack[-0xd0]
+000983e4  sub r3,r9,r3
+000983e8  cmp r0,r3
+000983ec  bls 0x00098384   ; -> 00098384
+000983f0  ldr r0,[0x984ac]   ; -> 000984ac
+000983f4  add r0,pc,r0   ; -> 000a7424
+000983f8  bl 0x000228f8   ; -> 000228f8
+0009845c  ldr r0,[0x984b0]   ; -> 000984b0
+00098460  add r0,pc,r0   ; -> 000a7424
+00098464  bl 0x000228f8   ; -> 000228f8
+00098468  ldr r0,[0x984b4]   ; -> 000984b4
+0009846c  add r0,pc,r0   ; -> 000a7424
+00098470  bl 0x000228f8   ; -> 000228f8
+000984b8  stmdb sp!,{r4,r5,r6,r7,r8,r9,r10,r11,lr}
+000984bc  ldr r3,[0x987b4]   ; -> 000987b4
+000984c0  cpy r5,r0
+000984c4  ldr r0,[0x987b8]   ; -> 000987b8
+000984c8  sub sp,sp,#0x2b4
+000984cc  add r3,pc,r3   ; -> 000b64a4
+000984d0  str r3,[sp,#0x18]   ; -> 000b64a4   ; -> Stack[-0x2c0]
+000984d4  add r0,pc,r0   ; -> 000b6488
+000984d8  bl 0x00043bac   ; -> 00043bac
+000984dc  ldr r3,[0x987bc]   ; -> 000987bc
+000984e0  add r6,sp,#0x30
+000984e4  add r3,pc,r3
+000984e8  str r3,[sp,#0x1c]   ; -> 000b64bc   ; -> Stack[-0x2bc]
+000984ec  cpy r0,r5
+000984f0  ldr r3,[0x987c0]   ; -> 000987c0
+000984f4  cpy r1,r6
+000984f8  mov r10,#0x0
+000984fc  add r3,pc,r3
+00098500  str r3,[sp,#0x20]   ; -> 000b64a4   ; -> Stack[-0x2b8]
+00098504  ldr r3,[0x987c4]   ; -> 000987c4
+00098508  add r3,pc,r3   ; -> 000b64f4
+0009850c  str r3,[sp,#0x24]   ; -> 000b64f4   ; -> Stack[-0x2b4]
+00098510  bl 0x000978b8   ; -> 000978b8
+00098514  ldr r3,[0x987c8]   ; -> 000987c8
+00098518  add r3,pc,r3
+0009851c  str r3,[sp,#0x28]   ; -> 000b6554   ; -> Stack[-0x2b0]
+00098520  ldr r3,[0x987cc]   ; -> 000987cc
+00098524  add r3,pc,r3
+00098528  str r3,[sp,#0x2c]   ; -> 000b6584   ; -> Stack[-0x2ac]
+0009852c  ldr r3,[0x987d0]   ; -> 000987d0
+
+===== @ 00096630 =====
+00096630  stmdb sp!,{r4,r5,r6,r7,r8,r9,r10,r11,lr}
+00096634  ldr r3,[0x96a18]   ; -> 00096a18
+00096638  sub sp,sp,#0xc4
+0009663c  ldr r11,[0x96a1c]   ; -> 00096a1c
+00096640  cpy r8,r0
+00096644  str r2,[sp,#0x24]   ; -> Stack[-0xc4]
+00096648  add r2,r0,#0x38
+0009664c  str r2,[sp,#0x30]   ; -> Stack[-0xb8]
+00096650  add r11,pc,r11
+00096654  ldr r3,[r11,r3]   ; -> 000cd5b8   ; -> 000e2df0
+00096658  cpy r4,r2
+0009665c  str r3,[sp,#0x28]   ; -> 000e2df0   ; -> Stack[-0xc0]
+00096660  cpy r9,r1
+00096664  cpy r0,r3   ; -> 000e2df0
+00096668  bl 0x00094914   ; -> 00094914
+0009666c  ldr r3,[r8,#0x38]
+00096670  cmp r4,r3
+00096674  beq 0x0009670c   ; -> 0009670c
+00096678  ldr r3,[0x96a20]   ; -> 00096a20
+0009667c  cpy r10,r4
+00096680  str r9,[sp,#0x20]   ; -> Stack[-0xc8]
+00096684  cpy r9,r8
+00096688  str r11,[sp,#0x2c]   ; -> 000cd000   ; -> Stack[-0xbc]
+0009668c  add r3,pc,r3
+00096690  str r3,[sp,#0x38]   ; -> 000b6654   ; -> Stack[-0xb0]
+00096694  ldr r3,[0x96a24]   ; -> 00096a24
+00096698  add r3,pc,r3
+0009669c  str r3,[sp,#0x3c]   ; -> 000b6898   ; -> Stack[-0xac]
+000966a0  ldr r3,[0x96a28]   ; -> 00096a28
+000966a4  add r3,pc,r3
+000966a8  str r3,[sp,#0x40]   ; -> 000b6660   ; -> Stack[-0xa8]
+000966ac  ldr r3,[0x96a2c]   ; -> 00096a2c
+000966b0  add r3,pc,r3
+000966b4  str r3,[sp,#0x44]   ; -> 000a66d0   ; -> Stack[-0xa4]
+000966b8  ldr r3,[0x96a30]   ; -> 00096a30
+000966bc  add r3,pc,r3
+000966c0  str r3,[sp,#0x48]   ; -> 000a5588   ; -> Stack[-0xa0]
+000966c4  ldr r3,[0x96a34]   ; -> 00096a34
+000966c8  add r3,pc,r3
+000966cc  str r3,[sp,#0x4c]   ; -> 000a558c   ; -> Stack[-0x9c]
+000966d0  ldr r3,[r10,#0x4]
+000966d4  ldr r7,[r3,#0x8]
+000966d8  cmp r7,#0x0
+000966dc  beq 0x0009694c   ; -> 0009694c
+000966e0  ldr r3,[r7,#0x0]
+000966e4  ldr r2,[sp,#0x20]   ; -> Stack[-0xc8]
+000966e8  cmp r3,r2
+000966ec  beq 0x0009682c   ; -> 0009682c
+000966f0  ldr r10,[r10,#0x4]
+000966f4  ldr r3,[r9,#0x38]
+000966f8  cmp r3,r10
+000966fc  bne 0x000966d0   ; -> 000966d0
+00096700  ldr r11,[sp,#0x2c]   ; -> Stack[-0xbc]
+00096704  cpy r8,r9
+00096708  ldr r9,[sp,#0x20]   ; -> Stack[-0xc8]
+0009670c  ldr r3,[0x96a38]   ; -> 00096a38
+00096710  mov r0,#0x6
+00096714  ldr r1,[r11,r3]   ; -> 000cd418   ; -> 000e4078
+00096718  bl 0x00022db4   ; -> 00022db4
+0009671c  subs r7,r0,#0x0
+00096720  beq 0x0009693c   ; -> 0009693c
+00096724  ldrh r3,[sp,#0x24]   ; -> Stack[-0xc4]
+00096728  mov r0,#0xc
+0009672c  strh r3,[r7,#0x4]
+00096730  str r9,[r7,#0x0]
+00096734  bl 0x00022664   ; -> 00022664
+00096738  ldr r1,[sp,#0x30]   ; -> Stack[-0xb8]
+0009673c  str r7,[r0,#0x8]
+00096740  bl 0x00022688   ; -> 00022688
+00096744  ldr r2,[r8,#0x40]
+00096748  ldr r3,[0x96a3c]   ; -> 00096a3c
+0009674c  add r2,r2,#0x1
+00096750  str r2,[r8,#0x40]
+00096754  ldr r3,[r11,r3]   ; -> 000cd7cc
+00096758  ldrb r3,[r3,#0x0]   ; -> 000cdae4
+0009675c  cmp r3,#0x0
+00096760  beq 0x0009693c   ; -> 0009693c
+00096764  add r3,sp,#0x70
+00096768  mov r4,#0x18
+0009676c  cpy r2,r3
+00096770  add r5,sp,#0xa0
+00096774  str r3,[sp,#0x1c]   ; -> Stack[-0xcc]
+00096778  mov r3,#0x0
+0009677c  str r2,[sp,#0x68]   ; -> Stack[-0x80]
+00096780  add r6,sp,#0x68
+00096784  str r3,[sp,#0x6c]   ; -> Stack[-0x7c]
+00096788  mvn r9,#0x80000000
+0009678c  strb r3,[sp,#0x70]   ; -> Stack[-0x78]
+00096790  mov r11,#0x1
+00096794  ldr r8,[0x96a40]   ; -> 00096a40
+00096798  ldr r10,[0x96a44]   ; -> 00096a44
+0009679c  ldr r3,[r7,#0x0]
+000967a0  add r8,pc,r8
+000967a4  str r3,[sp,#0x18]   ; -> Stack[-0xd0]
+000967a8  mov r7,#0xff
+000967ac  add r10,pc,r10
+000967b0  b 0x000967ec   ; -> 000967ec
+000967b4  cpy r1,r5
+000967b8  cpy r0,r6
+000967bc  bl 0x00022b8c   ; -> 00022b8c
+000967c0  cmp r4,#0x0
+000967c4  beq 0x00096984   ; -> 00096984
+000967c8  ldr r3,[sp,#0x6c]   ; -> Stack[-0x7c]
+000967cc  cmn r3,#0x80000001
+000967d0  beq 0x00096a00   ; -> 00096a00
+000967d4  cpy r2,r11
+000967d8  cpy r1,r10   ; -> 000a5308
+000967dc  cpy r0,r6
+000967e0  bl 0x00022b8c   ; -> 00022b8c
+000967e4  ldr r3,[sp,#0x18]   ; -> Stack[-0xd0]
+000967e8  sub r4,r4,#0x8
+000967ec  and r2,r3,r7, lsl r4
+000967f0  cpy r1,r8   ; -> 000aaed0
+000967f4  mov r2,r2, lsr r4
+000967f8  cpy r0,r5
+000967fc  uxtb r2,r2
+00096800  bl 0x00022ee0   ; -> 00022ee0
+00096804  cpy r0,r5
+00096808  bl 0x00022e74   ; -> 00022e74
+0009680c  ldr r3,[sp,#0x6c]   ; -> Stack[-0x7c]
+00096810  sub r3,r9,r3
+00096814  cmp r0,r3
+00096818  cpy r2,r0
+0009681c  bls 0x000967b4   ; -> 000967b4
+00096820  ldr r0,[0x96a48]   ; -> 00096a48
+00096824  add r0,pc,r0   ; -> 000a7424
+00096828  bl 0x000228f8   ; -> 000228f8
+0009682c  ldr r3,[0x96a3c]   ; -> 00096a3c
+00096830  ldr r2,[sp,#0x2c]   ; -> 000cd000   ; -> Stack[-0xbc]
+00096834  ldr r3,[r2,r3]   ; -> 000cd7cc
+00096838  ldrb r3,[r3,#0x0]   ; -> 000cdae4
+0009683c  cmp r3,#0x0
+00096840  beq 0x00096934   ; -> 00096934
+00096844  add r3,sp,#0x58
+00096848  mov r4,#0x18
+0009684c  cpy r2,r3
+00096850  add r5,sp,#0x80
+00096854  str r3,[sp,#0x34]   ; -> Stack[-0xb4]
+00096858  mov r3,#0x0
+0009685c  str r3,[sp,#0x54]   ; -> Stack[-0x94]
+00096860  add r6,sp,#0x50
+00096864  strb r3,[sp,#0x58]   ; -> Stack[-0x90]
+00096868  mvn r8,#0x80000000
+0009686c  ldr r3,[0x96a4c]   ; -> 00096a4c
+00096870  str r2,[sp,#0x50]   ; -> Stack[-0x98]
+00096874  ldr r11,[r7,#0x0]
+00096878  add r3,pc,r3
+0009687c  str r3,[sp,#0x18]   ; -> 000aaed0   ; -> Stack[-0xd0]
+00096880  ldr r3,[0x96a50]   ; -> 00096a50
+00096884  add r3,pc,r3
+00096888  str r3,[sp,#0x1c]   ; -> 000a5308   ; -> Stack[-0xcc]
+0009688c  b 0x000968c8   ; -> 000968c8
+00096890  cpy r2,r0
+00096894  cpy r1,r5
+00096898  cpy r0,r6
+0009689c  bl 0x00022b8c   ; -> 00022b8c
+000968a0  cmp r4,#0x0
+000968a4  beq 0x00096908   ; -> 00096908
+000968a8  ldr r3,[sp,#0x54]   ; -> Stack[-0x94]
+000968ac  cmn r3,#0x80000001
+000968b0  beq 0x000969f4   ; -> 000969f4
+000968b4  mov r2,#0x1
+000968b8  cpy r0,r6
+000968bc  ldr r1,[sp,#0x1c]   ; -> 000a5308   ; -> Stack[-0xcc]
+000968c0  bl 0x00022b8c   ; -> 00022b8c
+000968c4  sub r4,r4,#0x8
+000968c8  mov r3,#0xff
+000968cc  cpy r0,r5
+000968d0  ldr r1,[sp,#0x18]   ; -> 000aaed0   ; -> Stack[-0xd0]
+000968d4  and r2,r11,r3, lsl r4
+000968d8  mov r2,r2, lsr r4
+000968dc  uxtb r2,r2
+000968e0  bl 0x00022ee0   ; -> 00022ee0
+000968e4  cpy r0,r5
+000968e8  bl 0x00022e74   ; -> 00022e74
+000968ec  ldr r3,[sp,#0x54]   ; -> Stack[-0x94]
+000968f0  sub r3,r8,r3
+000968f4  cmp r0,r3
+000968f8  bls 0x00096890   ; -> 00096890
+000968fc  ldr r0,[0x96a54]   ; -> 00096a54
+00096900  add r0,pc,r0   ; -> 000a7424
+00096904  bl 0x000228f8   ; -> 000228f8
+00096908  ldr r0,[0x96a58]   ; -> 00096a58
+0009690c  ldr r3,[sp,#0x24]   ; -> Stack[-0xc4]
+00096910  ldrh r2,[r7,#0x4]
+00096914  add r0,pc,r0   ; -> 000b6670
+00096918  ldr r1,[sp,#0x50]   ; -> Stack[-0x98]
+0009691c  bl 0x00043bac   ; -> 00043bac
+00096920  ldr r0,[sp,#0x50]   ; -> Stack[-0x98]
+00096924  ldr r3,[sp,#0x34]   ; -> Stack[-0xb4]
+00096928  cmp r0,r3
+0009692c  beq 0x00096934   ; -> 00096934
+00096930  bl 0x00022b68   ; -> 00022b68
+00096934  ldrh r3,[sp,#0x24]   ; -> Stack[-0xc4]
+00096938  strh r3,[r7,#0x4]
+0009693c  ldr r0,[sp,#0x28]   ; -> 000e2df0   ; -> Stack[-0xc0]
+00096940  bl 0x0009499c   ; -> 0009499c
+00096944  add sp,sp,#0xc4
+00096948  ldmia sp!,{r4,r5,r6,r7,r8,r9,r10,r11,pc}
+0009694c  ldr r2,[sp,#0x44]   ; -> Stack[-0xa4]
+00096950  ldr r1,[sp,#0x48]   ; -> Stack[-0xa0]
+00096954  ldr r0,[sp,#0x4c]   ; -> Stack[-0x9c]
+00096958  str r2,[sp,#0xc]   ; -> 000a66d0   ; -> Stack[-0xdc]
+0009695c  str r1,[sp,#0x8]   ; -> 000a5588   ; -> Stack[-0xe0]
+00096960  movw r1,#0x1a7
+00096964  str r0,[sp,#0x4]   ; -> 000a558c   ; -> Stack[-0xe4]
+00096968  str r7,[sp,#0x10]   ; -> Stack[-0xd8]
+0009696c  ldr r3,[sp,#0x38]   ; -> 000b6654   ; -> Stack[-0xb0]
+00096970  ldr r2,[sp,#0x3c]   ; -> 000b6898   ; -> Stack[-0xac]
+00096974  ldr r0,[sp,#0x40]   ; -> 000b6660   ; -> Stack[-0xa8]
+00096978  str r7,[sp,#0x0]   ; -> Stack[-0xe8]
+0009697c  bl 0x00093b44   ; -> 00093b44
+00096980  b 0x000966e0   ; -> 000966e0
+00096984  ldr r0,[0x96a5c]   ; -> 00096a5c
+00096988  ldr r2,[sp,#0x24]   ; -> Stack[-0xc4]
+0009698c  ldr r1,[sp,#0x68]   ; -> Stack[-0x80]
+00096990  add r0,pc,r0   ; -> 000b66b4
+00096994  bl 0x00043bac   ; -> 00043bac
+00096998  ldr r0,[sp,#0x68]   ; -> Stack[-0x80]
+0009699c  ldr r3,[sp,#0x1c]   ; -> Stack[-0xcc]
+000969a0  cmp r0,r3
+000969a4  beq 0x0009693c   ; -> 0009693c
+000969a8  bl 0x00022b68   ; -> 00022b68
+000969ac  b 0x0009693c   ; -> 0009693c
+000969f4  ldr r0,[0x96a60]   ; -> 00096a60
+000969f8  add r0,pc,r0   ; -> 000a7424
+000969fc  bl 0x000228f8   ; -> 000228f8
+00096a00  ldr r0,[0x96a64]   ; -> 00096a64
+00096a04  add r0,pc,r0   ; -> 000a7424
+00096a08  bl 0x000228f8   ; -> 000228f8
+00096a68  ldr r2,[0x96ad0]   ; -> 00096ad0
+00096a6c  ldr r3,[0x96ad4]   ; -> 00096ad4
+00096a70  stmdb sp!,{r4,r5,r6,r7,r8,lr}
+00096a74  add r3,pc,r3   ; -> 000cd000
+00096a78  ldr r6,[r3,r2]   ; -> 000cd5b8
+00096a7c  cpy r5,r0
+00096a80  cpy r0,r6   ; -> 000e2df0
+00096a84  bl 0x00094914   ; -> 00094914
+00096a88  cpy r3,r5
+00096a8c  ldr r4,[r3,#0x38]!
+00096a90  cmp r4,r3
+00096a94  beq 0x00096ac8   ; -> 00096ac8
+00096a98  ldr r3,[r5,#0x40]
+00096a9c  cpy r0,r4
+00096aa0  ldr r7,[r4,#0x8]
+00096aa4  sub r3,r3,#0x1
+00096aa8  str r3,[r5,#0x40]
+00096aac  bl 0x00022f34   ; -> 00022f34
+00096ab0  cpy r0,r4
+00096ab4  bl 0x00022b68   ; -> 00022b68
+00096ab8  cpy r0,r6   ; -> 000e2df0
+00096abc  bl 0x0009499c   ; -> 0009499c
+00096ac0  cpy r0,r7
+00096ac4  ldmia sp!,{r4,r5,r6,r7,r8,pc}
+00096ac8  mov r7,#0x0
+00096acc  b 0x00096ab8   ; -> 00096ab8
+00096ad8  stmdb sp!,{r4,r5,r6,r7,r8,r9,r10,r11,lr}
+00096adc  ldr r3,[0x96d90]   ; -> 00096d90
+00096ae0  sub sp,sp,#0x3c
+00096ae4  ldr r9,[0x96d94]   ; -> 00096d94
+00096ae8  cpy r7,r0
+00096aec  cpy r5,r1
+00096af0  add r9,pc,r9
+00096af4  ldr r10,[r9,r3]   ; -> 000cd5b8
+00096af8  add r4,sp,#0x18
+00096afc  cpy r0,r10   ; -> 000e2df0
+00096b00  bl 0x00094914   ; -> 00094914
+00096b04  ldr r6,[r7,#0x38]!
+00096b08  str r4,[sp,#0x18]   ; -> Stack[-0x48]
+00096b0c  mov r3,#0x0
+00096b10  str r4,[sp,#0x1c]   ; -> Stack[-0x44]
+00096b14  str r3,[r4,#0x8]   ; -> Stack[-0x40]
+00096b18  cmp r6,r7
+00096b1c  movne r8,#0xc
+00096b20  beq 0x00096b54   ; -> 00096b54
+00096b24  cpy r0,r8
+00096b28  bl 0x00022664   ; -> 00022664
+00096b2c  ldr r3,[r6,#0x8]
+00096b30  cpy r1,r4
+00096b34  str r3,[r0,#0x8]
+00096b38  bl 0x00022688   ; -> 00022688
+00096b3c  ldr r3,[sp,#0x20]   ; -> Stack[-0x40]
+00096b40  add r3,r3,#0x1
+00096b44  str r3,[sp,#0x20]   ; -> Stack[-0x40]
+00096b48  ldr r6,[r6,#0x0]
+00096b4c  cmp r7,r6
+00096b50  bne 0x00096b24   ; -> 00096b24
+00096b54  cpy r0,r10   ; -> 000e2df0
+00096b58  bl 0x0009499c   ; -> 0009499c
+00096b5c  ldr r1,[0x96d98]   ; -> 00096d98
+00096b60  mov r2,#0xe
+00096b64  cpy r0,r5
+00096b68  add r1,pc,r1   ; -> 000b6634
+00096b6c  bl 0x00022cf4   ; -> 00022cf4
+00096b70  ldr r3,[r5,#0x0]
+00096b74  ldr r3,[r3,#-0xc]
+00096b78  add r3,r5,r3
+00096b7c  ldr r6,[r3,#0x7c]
+00096b80  cmp r6,#0x0
+00096b84  beq 0x00096d8c   ; -> 00096d8c
+00096b88  ldrb r3,[r6,#0x1c]
+00096b8c  cmp r3,#0x0
+00096b90  beq 0x00096cd0   ; -> 00096cd0
+00096b94  ldrb r1,[r6,#0x27]
+00096b98  cpy r0,r5
+00096b9c  bl 0x00022640   ; -> 00022640
+00096ba0  bl 0x00022a00   ; -> 00022a00
+00096ba4  ldr r3,[0x96d9c]   ; -> 00096d9c
+00096ba8  add r6,sp,#0x24
+00096bac  ldr r11,[0x96da0]   ; -> 00096da0
+00096bb0  mov r7,#0x0
+00096bb4  add r3,pc,r3
+00096bb8  str r3,[sp,#0x10]   ; -> 000b6644   ; -> Stack[-0x50]
+00096bbc  add r11,pc,r11
+00096bc0  ldr r3,[0x96da4]   ; -> 00096da4
+00096bc4  add r3,pc,r3
+00096bc8  str r3,[sp,#0x14]   ; -> 000b65d8   ; -> Stack[-0x4c]
+00096bcc  b 0x00096bf8   ; -> 00096bf8
+00096bd0  ldr r3,[sp,#0x20]   ; -> Stack[-0x40]
+00096bd4  cpy r0,r10
+00096bd8  ldr r8,[r10,#0x8]   ; -> Stack[-0x40]
+00096bdc  sub r3,r3,#0x1
+00096be0  str r3,[sp,#0x20]   ; -> Stack[-0x40]
+00096be4  bl 0x00022f34   ; -> 00022f34
+00096be8  cpy r0,r10
+00096bec  bl 0x00022b68   ; -> 00022b68
+00096bf0  cmp r8,#0x0
+00096bf4  bne 0x00096c0c   ; -> 00096c0c
+00096bf8  ldr r10,[sp,#0x18]   ; -> Stack[-0x48]   ; -> Stack[-0x48]
+00096bfc  cmp r10,r4
+00096c00  bne 0x00096bd0   ; -> 00096bd0
+00096c04  add sp,sp,#0x3c
+00096c08  ldmia sp!,{r4,r5,r6,r7,r8,r9,r10,r11,pc}
+00096c0c  str r7,[r6,#0x0]   ; -> Stack[-0x3c]
+00096c10  mov r1,#0x14
+00096c14  str r7,[r6,#0x4]   ; -> Stack[-0x38]
+00096c18  cpy r0,r6
+00096c1c  str r7,[r6,#0x8]   ; -> Stack[-0x34]
+00096c20  str r7,[r6,#0xc]   ; -> Stack[-0x30]
+00096c24  str r7,[r6,#0x10]   ; -> Stack[-0x2c]
+00096c28  ldr r3,[r8,#0x0]
+00096c2c  ldr r2,[sp,#0x10]   ; -> 000b6644   ; -> Stack[-0x50]
+00096c30  ubfx lr,r3,#0x8,#0x8
+00096c34  str lr,[sp,#0x4]   ; -> Stack[-0x5c]
+00096c38  uxtb r12,r3
+00096c3c  str r12,[sp,#0x8]   ; -> Stack[-0x58]
+00096c40  ubfx r12,r3,#0x10,#0x8
+00096c44  str r12,[sp,#0x0]   ; -> Stack[-0x60]
+00096c48  mov r3,r3, lsr #0x18
+00096c4c  bl 0x00022a54   ; -> 00022a54
+00096c50  mov r2,#0x4
+00096c54  ldr r1,[sp,#0x14]   ; -> 000b65d8   ; -> Stack[-0x4c]
+00096c58  cpy r0,r5
+00096c5c  bl 0x00022cf4   ; -> 00022cf4
+00096c60  cpy r0,r6
+00096c64  bl 0x00022e74   ; -> 00022e74
+00096c68  cpy r1,r6
+00096c6c  cpy r2,r0
+00096c70  cpy r0,r5
+00096c74  bl 0x00022cf4   ; -> 00022cf4
+00096c78  mov r2,#0x7
+00096c7c  cpy r1,r11   ; -> 000b65e0
+00096c80  cpy r0,r5
+00096c84  bl 0x00022cf4   ; -> 00022cf4
+00096c88  ldrh r1,[r8,#0x4]
+00096c8c  cpy r0,r5
+00096c90  bl 0x000229e8   ; -> 000229e8
+00096c94  ldr r3,[r0,#0x0]
+00096c98  cpy r10,r0
+00096c9c  ldr r3,[r3,#-0xc]
+00096ca0  add r3,r0,r3
+00096ca4  ldr r8,[r3,#0x7c]
+00096ca8  cmp r8,#0x0
+00096cac  beq 0x00096d64   ; -> 00096d64
+00096cb0  ldrb r3,[r8,#0x1c]
+00096cb4  cmp r3,#0x0
+00096cb8  beq 0x00096d08   ; -> 00096d08
+00096cbc  ldrb r1,[r8,#0x27]
+00096cc0  cpy r0,r10
+00096cc4  bl 0x00022640   ; -> 00022640
+00096cc8  bl 0x00022a00   ; -> 00022a00
+00096ccc  b 0x00096bf8   ; -> 00096bf8
+00096cd0  cpy r0,r6
+00096cd4  bl 0x00022c88   ; -> 00022c88
+00096cd8  ldr r2,[r6,#0x0]
+00096cdc  ldr r3,[0x96da8]   ; -> 00096da8
+00096ce0  ldr r2,[r2,#0x18]
+00096ce4  ldr r3,[r9,r3]   ; -> 000cd5f4   ; -> 000263f4
+00096ce8  cmp r2,r3
+00096cec  moveq r1,#0xa
+00096cf0  beq 0x00096b98   ; -> 00096b98
+00096cf4  cpy r0,r6
+00096cf8  mov r1,#0xa
+00096cfc  blx r2
+00096d00  cpy r1,r0
+00096d04  b 0x00096b98   ; -> 00096b98
+00096d08  cpy r0,r8
+00096d0c  bl 0x00022c88   ; -> 00022c88
+00096d10  ldr r2,[r8,#0x0]
+00096d14  ldr r3,[0x96da8]   ; -> 00096da8
+00096d18  ldr r2,[r2,#0x18]
+00096d1c  ldr r3,[r9,r3]   ; -> 000cd5f4   ; -> 000263f4
+00096d20  cmp r2,r3
+00096d24  moveq r1,#0xa
+00096d28  beq 0x00096cc0   ; -> 00096cc0
+00096d2c  cpy r0,r8
+00096d30  mov r1,#0xa
+00096d34  blx r2
+00096d38  cpy r1,r0
+00096d3c  b 0x00096cc0   ; -> 00096cc0
+00096d64  bl 0x00022cc4   ; -> 00022cc4
+00096d8c  bl 0x00022cc4   ; -> 00022cc4
+00096dac  stmdb sp!,{r4,lr}
+00096db0  cpy r4,r2
+00096db4  bl 0x00096570   ; -> 00096570
+00096db8  cpy r1,r4
+00096dbc  bl 0x00096ad8   ; -> 00096ad8
+00096dc0  mov r0,#0x0
+00096dc4  ldmia sp!,{r4,pc}
+00096dc8  stmdb sp!,{r4,r5,r6,r7,r8,r9,r10,r11,lr}
+00096dcc  ldr r3,[0x97124]   ; -> 00097124
+00096dd0  sub sp,sp,#0x6c
+00096dd4  str r1,[sp,#0x4]   ; -> Stack[-0x8c]
+00096dd8  cpy r6,r0
+00096ddc  add r3,pc,r3
+00096de0  str r3,[sp,#0x28]   ; -> 000cd000   ; -> Stack[-0x68]
+00096de4  cpy r2,r3   ; -> 000cd000
+00096de8  ldr r3,[0x97128]   ; -> 00097128
+00096dec  cpy r4,r1
+00096df0  ldr r3,[r2,r3]   ; -> 000cd5c0   ; -> 000e2dd4
+00096df4  str r3,[sp,#0x2c]   ; -> 000e2dd4   ; -> Stack[-0x64]
+00096df8  cpy r0,r3   ; -> 000e2dd4
+00096dfc  bl 0x00094914   ; -> 00094914
+00096e00  ldr r1,[0x9712c]   ; -> 0009712c
+00096e04  cpy r0,r4
+00096e08  mov r2,#0xc
+00096e0c  ldr r11,[r6,#0x2c]
+00096e10  add r1,pc,r1   ; -> 000b66e0
+00096e14  bl 0x00022cf4   ; -> 00022cf4
+00096e18  ldr r3,[r4,#0x0]
+00096e1c  ldr r3,[r3,#-0xc]
+00096e20  add r3,r4,r3
+00096e24  ldr r4,[r3,#0x7c]
+00096e28  cmp r4,#0x0
+00096e2c  beq 0x00097120   ; -> 00097120
+00096e30  ldrb r3,[r4,#0x1c]
+00096e34  cmp r3,#0x0
+00096e38  beq 0x000970b8   ; -> 000970b8
+00096e3c  ldrb r1,[r4,#0x27]
+00096e40  ldr r0,[sp,#0x4]   ; -> Stack[-0x8c]
+00096e44  add r3,r6,#0x24
+00096e48  str r3,[sp,#0x14]   ; -> Stack[-0x7c]
+00096e4c  cpy r4,r3
+00096e50  bl 0x00022640   ; -> 00022640
+00096e54  bl 0x00022a00   ; -> 00022a00
+00096e58  cmp r11,r4
+00096e5c  beq 0x0009704c   ; -> 0009704c
+00096e60  ldr r3,[0x97130]   ; -> 00097130
+00096e64  add r3,pc,r3
+00096e68  str r3,[sp,#0x18]   ; -> 000b65d8   ; -> Stack[-0x78]
+00096e6c  ldr r3,[0x97134]   ; -> 00097134
+00096e70  add r3,pc,r3
+00096e74  str r3,[sp,#0x8]   ; -> 000aaed0   ; -> Stack[-0x88]
+00096e78  ldr r3,[0x97138]   ; -> 00097138
+00096e7c  add r3,pc,r3
+00096e80  str r3,[sp,#0xc]   ; -> 000a5308   ; -> Stack[-0x84]
+00096e84  ldr r3,[0x9713c]   ; -> 0009713c
+00096e88  add r3,pc,r3
+00096e8c  str r3,[sp,#0x1c]   ; -> 000b65e0   ; -> Stack[-0x74]
+00096e90  ldr r3,[0x97140]   ; -> 00097140
+00096e94  add r3,pc,r3
+00096e98  str r3,[sp,#0x20]   ; -> 000b0a50   ; -> Stack[-0x70]
+00096e9c  ldr r3,[0x97144]   ; -> 00097144
+00096ea0  add r3,pc,r3
+00096ea4  str r3,[sp,#0x24]   ; -> 000a7dfc   ; -> Stack[-0x6c]
+00096ea8  ldr r7,[r11,#0x14]
+00096eac  cmp r7,#0x0
+00096eb0  beq 0x00097034   ; -> 00097034
+00096eb4  add r3,sp,#0x38
+00096eb8  mov r2,#0x4
+00096ebc  ldr r1,[sp,#0x18]   ; -> 000b65d8   ; -> Stack[-0x78]
+00096ec0  cpy r6,r3
+00096ec4  ldr r0,[sp,#0x4]   ; -> Stack[-0x8c]
+00096ec8  mov r4,#0x18
+00096ecc  str r3,[sp,#0x10]   ; -> Stack[-0x80]
+00096ed0  bl 0x00022cf4   ; -> 00022cf4
+00096ed4  mov r3,#0x0
+00096ed8  strb r3,[sp,#0x38]   ; -> Stack[-0x58]
+00096edc  add r5,sp,#0x48
+00096ee0  str r6,[sp,#0x30]   ; -> Stack[-0x60]
+00096ee4  mov r9,#0xff
+00096ee8  ldr r8,[r7,#0x8]
+00096eec  mvn r10,#0x80000000
+00096ef0  str r3,[sp,#0x34]   ; -> Stack[-0x5c]
+00096ef4  add r6,sp,#0x30
+00096ef8  b 0x00096f34   ; -> 00096f34
+00096efc  cpy r2,r0
+00096f00  cpy r1,r5
+00096f04  cpy r0,r6
+00096f08  bl 0x00022b8c   ; -> 00022b8c
+00096f0c  cmp r4,#0x0
+00096f10  beq 0x00096f70   ; -> 00096f70
+00096f14  ldr r3,[sp,#0x34]   ; -> Stack[-0x5c]
+00096f18  cmn r3,#0x80000001
+00096f1c  beq 0x000970f4   ; -> 000970f4
+00096f20  mov r2,#0x1
+00096f24  cpy r0,r6
+00096f28  ldr r1,[sp,#0xc]   ; -> 000a5308   ; -> Stack[-0x84]
+00096f2c  bl 0x00022b8c   ; -> 00022b8c
+00096f30  sub r4,r4,#0x8
+00096f34  and r2,r8,r9, lsl r4
+00096f38  cpy r0,r5
+00096f3c  mov r2,r2, lsr r4
+00096f40  ldr r1,[sp,#0x8]   ; -> 000aaed0   ; -> Stack[-0x88]
+00096f44  uxtb r2,r2
+00096f48  bl 0x00022ee0   ; -> 00022ee0
+00096f4c  cpy r0,r5
+00096f50  bl 0x00022e74   ; -> 00022e74
+00096f54  ldr r3,[sp,#0x34]   ; -> Stack[-0x5c]
+00096f58  sub r3,r10,r3
+00096f5c  cmp r0,r3
+00096f60  bls 0x00096efc   ; -> 00096efc
+00096f64  ldr r0,[0x97148]   ; -> 00097148
+00096f68  add r0,pc,r0   ; -> 000a7424
+00096f6c  bl 0x000228f8   ; -> 000228f8
+00096f70  ldr r4,[sp,#0x30]   ; -> Stack[-0x60]
+00096f74  cmp r4,#0x0
+00096f78  beq 0x00097098   ; -> 00097098
+00096f7c  cpy r0,r4
+00096f80  bl 0x00022e74   ; -> 00022e74
+00096f84  cpy r1,r4
+00096f88  cpy r2,r0
+00096f8c  ldr r0,[sp,#0x4]   ; -> Stack[-0x8c]
+00096f90  bl 0x00022cf4   ; -> 00022cf4
+00096f94  ldr r1,[sp,#0x1c]   ; -> 000b65e0   ; -> Stack[-0x74]
+00096f98  mov r2,#0x7
+00096f9c  ldr r0,[sp,#0x4]   ; -> Stack[-0x8c]
+00096fa0  bl 0x00022cf4   ; -> 00022cf4
+00096fa4  ldrh r1,[r7,#0xc]
+00096fa8  ldr r0,[sp,#0x4]   ; -> Stack[-0x8c]
+00096fac  bl 0x000229e8   ; -> 000229e8
+00096fb0  ldr r1,[sp,#0x20]   ; -> 000b0a50   ; -> Stack[-0x70]
+00096fb4  mov r2,#0x2
+00096fb8  cpy r4,r0
+00096fbc  bl 0x00022cf4   ; -> 00022cf4
+00096fc0  add r7,r7,#0x32
+00096fc4  cpy r0,r7
+00096fc8  bl 0x00022e74   ; -> 00022e74
+00096fcc  cpy r1,r7
+00096fd0  cpy r2,r0
+00096fd4  cpy r0,r4
+00096fd8  bl 0x00022cf4   ; -> 00022cf4
+00096fdc  mov r2,#0x1
+00096fe0  cpy r0,r4
+00096fe4  ldr r1,[sp,#0x24]   ; -> 000a7dfc   ; -> Stack[-0x6c]
+00096fe8  bl 0x00022cf4   ; -> 00022cf4
+00096fec  ldr r3,[r4,#0x0]
+00096ff0  ldr r3,[r3,#-0xc]
+00096ff4  add r3,r4,r3
+00096ff8  ldr r5,[r3,#0x7c]
+00096ffc  cmp r5,#0x0
+00097000  beq 0x00097118   ; -> 00097118
+00097004  ldrb r3,[r5,#0x1c]
+00097008  cmp r3,#0x0
+0009700c  beq 0x0009705c   ; -> 0009705c
+00097010  ldrb r1,[r5,#0x27]
+00097014  cpy r0,r4
+00097018  bl 0x00022640   ; -> 00022640
+0009701c  bl 0x00022a00   ; -> 00022a00
+00097020  ldr r0,[sp,#0x30]   ; -> Stack[-0x60]
+00097024  ldr r3,[sp,#0x10]   ; -> Stack[-0x80]
+00097028  cmp r0,r3
+0009702c  beq 0x00097034   ; -> 00097034
+00097030  bl 0x00022b68   ; -> 00022b68
+00097034  cpy r0,r11
+00097038  bl 0x00022a18   ; -> 00022a18
+0009703c  ldr r3,[sp,#0x14]   ; -> Stack[-0x7c]
+00097040  cmp r0,r3
+00097044  cpy r11,r0
+00097048  bne 0x00096ea8   ; -> 00096ea8
+0009704c  ldr r0,[sp,#0x2c]   ; -> 000e2dd4   ; -> Stack[-0x64]
+00097050  bl 0x0009499c   ; -> 0009499c
+00097054  add sp,sp,#0x6c
+00097058  ldmia sp!,{r4,r5,r6,r7,r8,r9,r10,r11,pc}
+0009705c  cpy r0,r5
+00097060  bl 0x00022c88   ; -> 00022c88
+00097064  ldr r1,[sp,#0x28]   ; -> Stack[-0x68]
+00097068  ldr r2,[r5,#0x0]
+0009706c  ldr r3,[0x9714c]   ; -> 0009714c
+00097070  ldr r2,[r2,#0x18]
+00097074  ldr r3,[r1,r3]   ; -> 000cd5f4   ; -> 000263f4
+00097078  cmp r2,r3
+0009707c  moveq r1,#0xa
+00097080  beq 0x00097014   ; -> 00097014
+00097084  cpy r0,r5
+00097088  mov r1,#0xa
+0009708c  blx r2
+00097090  cpy r1,r0
+00097094  b 0x00097014   ; -> 00097014
+00097098  ldr r2,[sp,#0x4]   ; -> Stack[-0x8c]
+0009709c  ldr r3,[r2,#0x0]
+000970a0  ldr r0,[r3,#-0xc]
+000970a4  add r0,r2,r0
+000970a8  ldr r1,[r0,#0x14]
+000970ac  orr r1,r1,#0x1
+000970b0  bl 0x00022fa0   ; -> 00022fa0
+000970b4  b 0x00096f94   ; -> 00096f94
+000970b8  cpy r0,r4
+000970bc  bl 0x00022c88   ; -> 00022c88
+000970c0  ldr r1,[sp,#0x28]   ; -> Stack[-0x68]
+000970c4  ldr r2,[r4,#0x0]
+000970c8  ldr r3,[0x9714c]   ; -> 0009714c
+000970cc  ldr r2,[r2,#0x18]
+000970d0  ldr r3,[r1,r3]   ; -> 000cd5f4   ; -> 000263f4
+000970d4  cmp r2,r3
+000970d8  moveq r1,#0xa
+000970dc  beq 0x00096e40   ; -> 00096e40
+000970e0  mov r1,#0xa
+000970e4  cpy r0,r4
+000970e8  blx r2
+000970ec  cpy r1,r0
+000970f0  b 0x00096e40   ; -> 00096e40
+000970f4  ldr r0,[0x97150]   ; -> 00097150
+000970f8  add r0,pc,r0   ; -> 000a7424
+000970fc  bl 0x000228f8   ; -> 000228f8
+00097118  bl 0x00022cc4   ; -> 00022cc4
+00097120  bl 0x00022cc4   ; -> 00022cc4
+00097154  stmdb sp!,{r4,lr}
+00097158  cpy r4,r2
+0009715c  bl 0x00096570   ; -> 00096570
+00097160  cpy r1,r4
+00097164  bl 0x00096dc8   ; -> 00096dc8
+00097168  mov r0,#0x0
+0009716c  ldmia sp!,{r4,pc}
+00097170  stmdb sp!,{r4,r5,r6,r7,r8,r9,r10,r11,lr}
+00097174  ldr r3,[0x97478]   ; -> 00097478
+00097178  sub sp,sp,#0x74
+0009717c  str r1,[sp,#0x8]   ; -> Stack[-0x90]
+00097180  add r1,r0,#0x24
+00097184  str r0,[sp,#0x1c]   ; -> Stack[-0x7c]
+00097188  add r3,pc,r3
+0009718c  str r3,[sp,#0x30]   ; -> 000cd000   ; -> Stack[-0x68]
+00097190  cpy r2,r3   ; -> 000cd000
+00097194  ldr r3,[0x9747c]   ; -> 0009747c
+00097198  cpy r4,r0
+0009719c  str r1,[sp,#0x18]   ; -> Stack[-0x80]
+000971a0  cpy r5,r1
+000971a4  ldr r3,[r2,r3]   ; -> 000cd5c0   ; -> 000e2dd4
+000971a8  str r3,[sp,#0x34]   ; -> 000e2dd4   ; -> Stack[-0x64]
+000971ac  cpy r0,r3   ; -> 000e2dd4
+000971b0  bl 0x00094914   ; -> 00094914
+000971b4  ldr r3,[r4,#0x2c]
+000971b8  cmp r3,r5
+000971bc  beq 0x000973e0   ; -> 000973e0
+000971c0  ldr r2,[0x97480]   ; -> 00097480
+000971c4  cpy r11,r3
+000971c8  ldr r3,[0x97484]   ; -> 00097484
+000971cc  add r2,pc,r2   ; -> 000b66f0
+000971d0  str r2,[sp,#0x20]   ; -> 000b66f0   ; -> Stack[-0x78]
+000971d4  add r3,pc,r3
+000971d8  str r3,[sp,#0x4]   ; -> 000aaed0   ; -> Stack[-0x94]
+000971dc  ldr r3,[0x97488]   ; -> 00097488
+000971e0  add r3,pc,r3
+000971e4  str r3,[sp,#0xc]   ; -> 000a5308   ; -> Stack[-0x8c]
+000971e8  ldr r3,[0x9748c]   ; -> 0009748c
+000971ec  add r3,pc,r3
+000971f0  str r3,[sp,#0x24]   ; -> 000b65e0   ; -> Stack[-0x74]
+000971f4  ldr r3,[0x97490]   ; -> 00097490
+000971f8  add r3,pc,r3
+000971fc  str r3,[sp,#0x28]   ; -> 000b0a50   ; -> Stack[-0x70]
+00097200  ldr r3,[0x97494]   ; -> 00097494
+00097204  add r3,pc,r3   ; -> 000a7dfc
+00097208  str r3,[sp,#0x2c]   ; -> 000a7dfc   ; -> Stack[-0x6c]
+0009720c  ldr r7,[r11,#0x14]
+00097210  cpy r0,r11
+00097214  bl 0x00022a18   ; -> 00022a18
+00097218  cmp r7,#0x0
+0009721c  str r0,[sp,#0x10]   ; -> Stack[-0x88]
+00097220  beq 0x000973b0   ; -> 000973b0
+00097224  add r3,sp,#0x40
+00097228  mov r2,#0xb
+0009722c  ldr r1,[sp,#0x20]   ; -> 000b66f0   ; -> Stack[-0x78]
+00097230  cpy r6,r3
+00097234  ldr r0,[sp,#0x8]   ; -> Stack[-0x90]
+00097238  mov r4,#0x18
+0009723c  str r3,[sp,#0x14]   ; -> Stack[-0x84]
+00097240  bl 0x00022cf4   ; -> 00022cf4
+00097244  mov r3,#0x0
+00097248  strb r3,[sp,#0x40]   ; -> Stack[-0x58]
+0009724c  add r5,sp,#0x50
+00097250  str r6,[sp,#0x38]   ; -> Stack[-0x60]
+00097254  mov r9,#0xff
+00097258  ldr r8,[r7,#0x8]
+0009725c  mvn r10,#0x80000000
+00097260  str r3,[sp,#0x3c]   ; -> Stack[-0x5c]
+00097264  add r6,sp,#0x38
+00097268  b 0x000972a4   ; -> 000972a4
+0009726c  cpy r2,r0
+00097270  cpy r1,r5
+00097274  cpy r0,r6
+
