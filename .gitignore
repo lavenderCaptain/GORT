@@ -41,3 +41,8 @@ analysis/iscsi-symbols.txt
 /Drobo Dashboard.app/
 /Install.app/
 analysis/kext_bin/
+
+# --- Vendor firmware images (large, downloadable; keep hashes+notes only) ---
+analysis/firmware/*.zip
+analysis/firmware/*.tdf
+analysis/firmware/iscsiTgt
