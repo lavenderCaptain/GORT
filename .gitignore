@@ -29,6 +29,7 @@ analysis/ghidra_proj/
 
 # --- Decompiled vendor code + Ghidra artifacts (live in ../reverse-drobo-private) ---
 analysis/decompiled/
+analysis/decompiled_sim/
 analysis/decompiled_kext/
 analysis/decompiled_kext_all/
 analysis/decompiled_socket/

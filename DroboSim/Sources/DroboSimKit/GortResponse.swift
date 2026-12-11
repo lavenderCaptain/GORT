@@ -45,7 +45,8 @@ public enum GortResponse {
     /// - Parameter data:       the response payload (e.g. a mode page). May be empty.
     /// - Parameter expectedLen: the expected data length the client requested
     ///                          (CDB/`0x13`); used to compute the residual field.
-    /// - Parameter sense:      fixed-format sense bytes (18), empty for GOOD.
+    /// - Parameter sense:      fixed-format sense bytes (14 — the firmware's exact
+    ///                         layout, see CdbDispatcher.sense), empty for GOOD.
     /// - Parameter status:     0 for GOOD; 2 when a sense key is set.
     ///
     /// Wire order (matches `DoHandleSCSIResp`): 47-byte header, then sense bytes
