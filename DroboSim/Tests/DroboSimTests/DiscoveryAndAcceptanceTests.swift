@@ -1,0 +1,271 @@
+//
+//  DiscoveryAndAcceptanceTests.swift
+//  DroboSimTests
+//
+//  1. DiscoveryBuilder must reproduce the live unit's 310-byte packet
+//     byte-for-byte (capture: b810i-analysis-handoff/captures/real_192.168.2.3.bin,
+//     B810i fw 2.0.1, serial DRA184801C00172, 2026-11-27).
+//
+//  2. The full DroboSession.pollSnapshot fetch sequence (login + every
+//     must-answer sub-page + sysops) must succeed through SimEngine and parse
+//     with the client's own codecs — the Dashboard acceptance path.
+//
+
+import Foundation
+import Testing
+@testable import DroboSimKit
+
+private func hex(_ data: Data) -> String {
+    data.map { String(format: "%02x", $0) }.joined()
+}
+
+private func fromHex(_ s: String) -> Data {
+    var out = [UInt8]()
+    out.reserveCapacity(s.count / 2)
+    var i = s.startIndex
+    while i < s.endIndex {
+        let next = s.index(i, offsetBy: 2)
+        out.append(UInt8(s[i..<next], radix: 16)!)
+        i = next
+    }
+    return Data(out)
+}
+
+// Live capture of the 310-byte discovery packet (real_192.168.2.3.bin).
+// Live capture of the 310-byte discovery packet (real_192.168.2.3.bin),
+// machine-generated from the file with `xxd -p` (620 hex chars = 310 bytes).
+private let realDiscoveryHex =
+    "474f52544d474d54010000012964726131383438303163303031373200000000" +
+    "0000000000000000000000000000000000000000000000000000000000000000" +
+    "0000000000000000000000000000000000000000000000000000000000000000" +
+    "0000000000000000000000000000000000000000000000000000000000000000" +
+    "0000000000000000000000000000000000000000000000000000000000000000" +
+    "0000000000000000000000000000000000000000000000000000000000000000" +
+    "0000000000000000000000000000000000000000000000000000000000000000" +
+    "0000000000000000000000000000000000000000000000000000000000000000" +
+    "0000000000000000000000000000000004000000000300000018c0a802031389" +
+    "c0a80204138900000000138900000000000003030200"
+
+struct DiscoveryTests {
+
+    @Test("Discovery packet is byte-identical to the live B810i capture (310 bytes)")
+    func discoveryMatchesLiveCapture() throws {
+        let state = SimDeviceState() // serial DRA184801C00172, IPs 192.168.2.3/.4
+        let pkt = DiscoveryBuilder.build(state: state)
+        let real = fromHex(realDiscoveryHex)
+        #expect(pkt.count == 310)
+        #expect(hex(pkt) == hex(real))
+    }
+
+    @Test("Discovery packet for a custom identity: layout holds, serial lowercased")
+    func discoveryCustomIdentity() throws {
+        var state = SimDeviceState()
+        state.serial = "DRB810I000000"
+        state.localIPs = ["10.0.0.50", "10.0.0.51"]
+        let pkt = Array(DiscoveryBuilder.build(state: state))
+        // header + version
+        #expect(Array(pkt[0..<8]) == Array("GORTMGMT".utf8))
+        #expect(pkt[0x0c] == 0x29)
+        // serial lowercase at 0x0d
+        #expect(Array(pkt[0x0d..<0x0d + 13]) == Array("drb810i000000".utf8))
+        // flag word (BE32 @ 0x10d = 0x04) + count + record-region size
+        #expect(Array(pkt[0x10d...0x110]) == [0, 0, 0, 0x04])
+        #expect(pkt[0x115] == 3)
+        #expect(pkt[0x119] == 0x18)
+        // records: [IP:4][port:2] at 0x11a / 0x120 / 0x126 / 0x12c
+        #expect(Array(pkt[0x11a...0x11f]) == [10, 0, 0, 50, 0x13, 0x89])   // rec0
+        #expect(Array(pkt[0x120...0x125]) == [10, 0, 0, 51, 0x13, 0x89])   // rec1
+        // unused third record: zero IP, port stays 5001
+        #expect(Array(pkt[0x126...0x12b]) == [0, 0, 0, 0, 0x13, 0x89])     // rec2
+        // fourth slot: zero IP, zero port
+        #expect(Array(pkt[0x12c...0x131]) == [0, 0, 0, 0, 0, 0])           // rec3
+        // tail
+        #expect(Array(pkt[0x132...]) == [3, 3, 2, 0])
+    }
+}
+
+/// A tiny transport over SimEngine that speaks the exact GORTMGMT wire protocol
+/// (same calls the Dashboard-side DroboSession makes), for the acceptance path.
+final class LoopbackTransport {
+    let engine: SimEngine
+    private var loggedIn = false
+    init(engine: SimEngine) { self.engine = engine }
+
+    func login() throws {
+        let frame = GortProtocol.makeLoginRequest(clientID: "acceptancehost1.0000000001")
+        let resp = Array(engine.handleLogin(frame))
+        let hdr = try GortProtocol.parseResponseHeader(Data(resp))
+        guard resp[8] == 0x80, hdr.status == 0 else {
+            throw ESAError.gortLoginFailed(opcode: resp[8], status: hdr.status)
+        }
+        loggedIn = true
+    }
+
+    func dataIn(cdb: [UInt8], expectedLength: UInt32) throws -> Data {
+        guard loggedIn else { throw ESAError.networkError("not logged in") }
+        let hdr = GortProtocol.makeDataInRequest(cdb: cdb, expectedDataLength: expectedLength)
+        let resp = Array(engine.handleCdb(header: hdr, payload: Data()))
+        let parsed = try GortProtocol.parseResponseHeader(Data(resp.prefix(47)))
+        guard resp[8] == 0x83 else { throw ESAError.gortStatusError(status: resp[8], sense: []) }
+        if resp[11] != 0 {
+            throw ESAError.gortStatusError(status: 2, sense: Array(resp[47..<47 + Int(parsed.senseLength)]))
+        }
+        let n = Int(parsed.dataLength)
+        return Data(resp[47..<(47 + n)])
+    }
+
+    func dataOut(cdb: [UInt8], payload: Data) throws {
+        guard loggedIn else { throw ESAError.networkError("not logged in") }
+        let hdr = GortProtocol.makeDataOutRequest(cdb: cdb, payload: payload)
+        let resp = Array(engine.handleCdb(header: hdr, payload: payload))
+        let parsed = try GortProtocol.parseResponseHeader(Data(resp.prefix(47)))
+        guard resp[8] == 0x83, resp[11] == 0 else {
+            throw ESAError.gortStatusError(status: resp[11], sense: Array(resp[47..<47 + Int(parsed.senseLength)]))
+        }
+    }
+
+    /// Mirrors DroboClient.modeSense: alloc = payloadSize + 0x10.
+    func modeSense(subPage: UInt8, payloadSize: UInt16) throws -> Data {
+        let alloc = payloadSize &+ 0x10
+        let cdb = ESACDB.modeSense10(subPage: subPage, allocationLength: alloc)
+        return try dataIn(cdb: cdb, expectedLength: UInt32(alloc))
+    }
+
+    /// Mirrors DroboClient.sysopDataIn.
+    func sysopDataIn(opcode: UInt8, length: UInt16, subParam: UInt8 = 0) throws -> Data {
+        let cdb = ESACDB.systemOperation(
+            opcode: opcode, sequence: 1, length: length, isDataIn: true, controlByte: subParam)
+        return try dataIn(cdb: cdb, expectedLength: UInt32(length))
+    }
+}
+
+struct AcceptanceTests {
+
+    @Test("pollSnapshot sequence: every must-answer page succeeds and parses (Dashboard path)")
+    func pollSnapshotSequence() throws {
+        let engine = SimEngine()
+        let t = LoopbackTransport(engine: engine)
+        try t.login()
+
+        // — must-answer pages (hard-fail in DroboClient.pollSnapshot) —
+        let proto = try ESAModePageCodec.parseProtocolVersion(
+            try t.modeSense(subPage: 0x06, payloadSize: 0x06))
+        #expect(proto.major == 2)
+
+        let cfg = try ESAModePageCodec.parseConfigurationInfo(
+            try t.modeSense(subPage: 0x01, payloadSize: 0x1c))
+        #expect(cfg.maxSlotCount == 8)
+        #expect(cfg.maxLUNCount == 0x0b)
+
+        let fw = try ESAModePageCodec.parseFirmwareInfo(
+            try t.modeSense(subPage: 0x08, payloadSize: 0x13a))
+        #expect(fw.major == 2)
+        #expect(fw.minor == 0)
+
+        let sys = try ESAModePageCodec.parseSystemSettings(
+            try t.modeSense(subPage: 0x05, payloadSize: 0x2a))
+        #expect(sys.name == "Drobo")
+
+        let status = try ESAModePageCodec.parseStatusInfo(
+            try t.modeSense(subPage: 0x09, payloadSize: 0x18))
+        #expect(status.relayoutCount == 0)
+
+        let cap = try ESAModePageCodec.parseCapacityInfo(
+            try t.modeSense(subPage: 0x02, payloadSize: 0x48))
+        #expect(cap.totalProtected == 71_600_000_000_000)
+        #expect(cap.usedProtected == 30_000_000_000_000)
+
+        _ = try ESAModePageCodec.parseOptions(
+            try t.modeSense(subPage: 0x30, payloadSize: 0x0d))
+
+        let opt2 = try ESAModePageCodec.parseOptions2(
+            try t.modeSense(subPage: 0x31, payloadSize: 0x200))
+        #expect(opt2.port1IPAddress == "192.168.2.3")
+        #expect(opt2.port2IPAddress == "192.168.2.4")
+
+        // bays: 0x35 preferred (client tries it first)
+        let slot2 = try ESAModePageCodec.parseSlotInfo2(
+            try t.modeSense(subPage: 0x35, payloadSize: 0x0c + 8 * 0x6c))
+        #expect(slot2.count == 8)
+        #expect(slot2[0].slotID == 0)
+        #expect(slot2[0].physicalCapacity == 8_000_000_000_000)
+        // and the 0x03 fallback also parses
+        let slot1 = try ESAModePageCodec.parseSlotInfo(
+            try t.modeSense(subPage: 0x03, payloadSize: 0x365))
+        #expect(slot1.count == 8)
+
+        // volumes: 0x04 page + 0x83 LUNInfoEx2 (authoritative)
+        let lunPage = try ESAModePageCodec.parseLUNInfo(
+            try t.modeSense(subPage: 0x04, payloadSize: 0x135))
+        #expect(lunPage.count == 1)
+        #expect(lunPage[0].lunID == 0)
+
+        let ex2 = try t.sysopDataIn(opcode: 0x83, length: ESAModePageCodec.lunInfoEx2BatchBytes)
+        let ex2Vols = try ESAModePageCodec.parseLUNInfoEx2([ex2])
+        #expect(ex2Vols.count == 1)
+        #expect(ex2Vols[0].lunID == 0)
+        #expect(ex2Vols[0].maxCapacityBytes == 71_600_000_000_000)
+        #expect(ex2Vols[0].name == "Volume0")
+        #expect(ex2Vols[0].iSCSITargetName == "iqn.2005-06.com.drobo:b810i.dra184801c00172.id0")
+
+        // network interfaces 0x32
+        let nets = try ESAModePageCodec.parseNetworkInterfaces(
+            try t.modeSense(subPage: 0x32, payloadSize: 0x148))
+        #expect(nets[0].ipAddress == "192.168.2.3")
+        #expect(nets[1].ipAddress == "192.168.2.4")
+        #expect(nets[2].ipAddress == "0.0.0.0") // unused slot
+
+        // VPD serial
+        let vpd = try t.dataIn(cdb: ESACDB.inquiry6(vpdPage: 0x80, allocationLength: 0x24),
+                               expectedLength: 0x24)
+        #expect(try ESAModePageCodec.parseVPDSerial(vpd) == "DRA184801C00172")
+
+        // dim level (2-byte BE16)
+        let dimRaw = try t.sysopDataIn(opcode: ESASysOp.getDimLevel.rawValue, length: 2)
+        #expect(dimRaw.count == 2)
+
+        // best-effort telemetry (served by the sim)
+        let sysInfo = try ESAModePageCodec.parseSystemInfo(
+            try t.modeSense(subPage: 0x33, payloadSize: 0x14))
+        #expect(sysInfo.uptimeSeconds == 59_331)
+        let perf = try ESAModePageCodec.parseSystemPerformance(
+            try t.modeSense(subPage: 0x34, payloadSize: 0x1c))
+        #expect(perf.metricCount == 2)
+    }
+
+    @Test("Volume lifecycle: MODE SELECT add → visible in 0x04 + 0x83 + capacity; delete → gone")
+    func volumeLifecycle() throws {
+        let engine = SimEngine()
+        let t = LoopbackTransport(engine: engine)
+        try t.login()
+
+        // add LUN 2 @ 4 TB (1-record 0x13 write page)
+        var page = [UInt8](repeating: 0, count: 0x13)
+        page[0] = 0x11
+        page[1] = 0x00
+        page[2] = 2
+        Wire.putBE64(&page, 3, 4_000_000_000_000)
+        try t.dataOut(cdb: ESACDB.modeSelect10(subPage: 0x04, payloadLength: 0x13), payload: Data(page))
+
+        let luns = try ESAModePageCodec.parseLUNInfo(
+            try t.modeSense(subPage: 0x04, payloadSize: 0x135))
+        #expect(luns.count == 2)
+        #expect(luns.contains { $0.lunID == 2 && $0.maxCapacityBytes == 4_000_000_000_000 })
+
+        let cap = try ESAModePageCodec.parseCapacityInfo(
+            try t.modeSense(subPage: 0x02, payloadSize: 0x48))
+        #expect(cap.totalProtected == 75_600_000_000_000) // 71.6 + 4 TB
+
+        // delete LUN 2 (all-zero-cap record)
+        var del = [UInt8](repeating: 0, count: 0x13)
+        del[0] = 0x11
+        del[1] = 0x00
+        del[2] = 2
+        try t.dataOut(cdb: ESACDB.modeSelect10(subPage: 0x04, payloadLength: 0x13), payload: Data(del))
+
+        let after = try ESAModePageCodec.parseLUNInfo(
+            try t.modeSense(subPage: 0x04, payloadSize: 0x135))
+        #expect(after.count == 1)
+        #expect(after[0].lunID == 0)
+    }
+}

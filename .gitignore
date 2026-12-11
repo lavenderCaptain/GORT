@@ -15,6 +15,10 @@ build/
 # --- CMake / C++ build outputs ---
 core/build/
 
+# --- SwiftPM build outputs ---
+/DroboSim/.build/
+/DroboControl/.build/
+
 # --- Ghidra tool installs + downloads (re-downloadable, multi-GB) ---
 /ghidra/
 /ghidra11/
