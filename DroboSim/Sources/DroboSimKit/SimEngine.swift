@@ -31,8 +31,13 @@ public final class SimEngine {
         else {
             return GortResponse.login(status: 0x04)
         }
-        let buf = UnsafeBufferPointer(start: hdr, count: hdr.count)
-        let idLen = Int(Wire.be32(buf, 0x0f))
+        // NOTE: read inside `withUnsafeBufferPointer`. The alternative
+        // `let buf = UnsafeBufferPointer(start: hdr, ...)` pins the array only
+        // for the duration of the initializer call (compiler warning
+        // #TemporaryPointers); holding the pointer and reading it later is UB
+        // that silently returns garbage under -O (release builds) — it flakily
+        // corrupted the clientID length and rejected valid logins.
+        let idLen = hdr.withUnsafeBufferPointer { Int(Wire.be32($0, 0x0f)) }
         guard idLen <= 0xff else { return GortResponse.login(status: 0x04) }
         let idBytes = Array(frame.dropFirst(Self.header).prefix(idLen))
         let id = String(decoding: idBytes.filter { $0 != 0 }, as: UTF8.self)
@@ -52,7 +57,6 @@ public final class SimEngine {
         else {
             return GortResponse.login(status: 0x04)
         }
-        let buf = UnsafeBufferPointer(start: hdr, count: hdr.count)
         guard hdr[8] == 0x03 else { return GortResponse.login(status: 0x04) }
 
         let direction = hdr[12]
@@ -62,7 +66,10 @@ public final class SimEngine {
         let result = CdbDispatcher.dispatch(cdb: cdb, payload: Array(payload), state: &st)
         state = st
 
-        let expected: UInt32 = (direction == 2) ? Wire.be32(buf, 0x13) : 0
+        // Same dangling-pointer note as handleLogin: read inside the closure.
+        let expected: UInt32 = (direction == 2)
+            ? hdr.withUnsafeBufferPointer { Wire.be32($0, 0x13) }
+            : 0
         return GortResponse.cdb(data: result.data, expectedLen: expected, sense: result.sense)
     }
 }

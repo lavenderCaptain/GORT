@@ -442,7 +442,7 @@ public enum CdbDispatcher {
         guard payload.count >= 0x13 else { return false }
         guard payload[0] == 0x11 && payload[1] == 0x00 else { return false }
         let lunID = payload[2]
-        let maxCap = Wire.be64(UnsafeBufferPointer(start: payload, count: payload.count), 3)
+        let maxCap = payload.withUnsafeBufferPointer { Wire.be64($0, 3) }
         if maxCap == 0 {
             return state.deleteVolume(lunID: lunID)
         }

@@ -171,8 +171,13 @@ final class DiscoveryServer {
             }
             if n < 0 { if errno == EINTR { continue }; continue }
             guard n >= 8, Array(buf[0..<8]) == Array("DRINETTM".utf8) else { continue }
-            let host = sockaddr_port_host(&from)
-            pushTo(host: host)
+            let fromAddr = sockaddr_port_host(&from)
+            // The daemon's probe carries the callback TCP port as BE16 at
+            // payload offset 0x0c (handoff: `[12:14]=callback TCP port BE16`).
+            // Fall back to the UDP source port if the payload is too short.
+            var callbackPort = fromAddr.port
+            if n >= 0x0e { callbackPort = (UInt16(buf[0x0c]) << 8) | UInt16(buf[0x0d]) }
+            pushTo(host: (host: fromAddr.host, port: callbackPort))
         }
     }
 
@@ -212,6 +217,7 @@ var mgmtPort: UInt16 = 5001
 var discPort: UInt16 = 5002
 var serial = "DRA184801C00172"
 var name = "Drobo"
+var ips: [String] = []
 
 var i = 1
 while i < args.count {
@@ -220,8 +226,17 @@ while i < args.count {
     case "--discovery-port": if i + 1 < args.count, let p = UInt16(args[i + 1]) { discPort = p; i += 1 }
     case "--serial": if i + 1 < args.count { serial = args[i + 1]; i += 1 }
     case "--name": if i + 1 < args.count { name = args[i + 1]; i += 1 }
+    case "--ip": if i + 1 < args.count { ips.append(args[i + 1]); i += 1 }
     case "--help", "-h":
-        print("drobosim [--mgmt-port 5001] [--discovery-port 5002] [--serial <s>] [--name <n>]")
+        print("""
+        drobosim [--mgmt-port 5001] [--discovery-port 5002] [--serial <s>] [--name <n>]
+                 [--ip <addr>]...
+
+        --ip  portal IP(s) advertised in the discovery packet / Options2 page.
+              Repeat for the second port. DEFAULT = the live unit's addresses
+              (192.168.2.3, 192.168.2.4) — always pass --ip when testing so the
+              Dashboard logs in to THIS sim, not a real Drobo.
+        """)
         exit(0)
     default: break
     }
@@ -231,6 +246,7 @@ while i < args.count {
 var state = SimDeviceState()
 state.serial = serial
 state.name = name
+if !ips.isEmpty { state.localIPs = Array(ips.prefix(2)) }
 let engine = SimEngine(state: state)
 
 let mgmt = MgmtServer(port: mgmtPort, engine: engine)
