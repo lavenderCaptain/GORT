@@ -90,4 +90,19 @@ struct DiscoveryConformanceTests {
         #expect(DroboDiscovery.ipStringToUInt32("1.2.3") == nil)
         #expect(DroboDiscovery.ipStringToUInt32("1.2.3.999") == nil)
     }
+
+    @Test("GORTMGMT 310-byte TCP callback parser extracts serial and portal IP")
+    func gortCallbackParsing() {
+        var pkt = [UInt8](repeating: 0, count: 310)
+        pkt.replaceSubrange(0..<8, with: Array("GORTMGMT".utf8))
+        let ser = Array("drb810e01c00001".utf8)
+        pkt.replaceSubrange(0x0d..<(0x0d + ser.count), with: ser)
+        pkt.replaceSubrange(0x11a..<0x11e, with: [192, 168, 2, 105])
+        let hit = DroboDiscovery.parseGortCallback(Data(pkt), fallbackAddress: "127.0.0.1")
+        #expect(hit != nil)
+        #expect(hit?.serialOrName == "DRB810E01C00001")
+        #expect(hit?.sourceAddress == "192.168.2.105")
+        #expect(DroboDiscovery.isSimulatorSerial("DRB810E01C00001") == true)
+        #expect(DroboDiscovery.isSimulatorSerial("DRA184801C00172") == false)
+    }
 }

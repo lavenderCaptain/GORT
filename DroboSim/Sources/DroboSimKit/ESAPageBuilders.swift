@@ -120,12 +120,14 @@ extension CdbDispatcher {
         return p
     }
 
-    // 0x03 ESASlotInfo — count @ [4], records 0x44 (fallback page if 0x35 fails).
+    // 0x03 ESASlotInfo — count @ [4], records 0x48 (fallback page if 0x35 fails).
+    // OEM stride is 0x48 (`ESASlotInfoStruct::calculateSize` in DDService64d):
     // (PARSE) +2 slotID +3..10 physCap +0xb..0x12 mgdCap +0x13 status
-    //          +0x14..0x33 vendor +0x34..0x43 model.
+    //          +0x14..0x33 vendor +0x34..0x44 model (0x11 storage incl. NUL)
+    //          +0x45..0x47 padding.
     static func buildSlotInfo(_ s: SimDeviceState) -> [UInt8] {
         let count = s.bays.count
-        let recordLen = 0x44
+        let recordLen = 0x48
         let total = 5 + count * recordLen
         var p = pageHeader(subPage: 0x03, totalLength: total)
         p.append(UInt8(truncatingIfNeeded: count))
@@ -138,7 +140,7 @@ extension CdbDispatcher {
                 rec[0x13] = bay.statusByte
                 let vendor = bay.model.hasPrefix("SIM") ? "DroboSim  " : "Seagate   "
                 rec.replaceSubrange(0x14..<(0x14 + vendor.utf8.count), with: Array(vendor.utf8))
-                let model = Array(bay.model.utf8.prefix(0x0f))
+                let model = Array(bay.model.utf8.prefix(0x10))
                 rec.replaceSubrange(0x34..<(0x34 + model.count), with: model)
             } else {
                 rec[0x13] = 0x07
@@ -422,7 +424,9 @@ extension CdbDispatcher {
                 p[off + 8] = bay.isSSD ? 2 : 1          // 1 = hdd, 2 = ssd
                 p[off + 9] = UInt8(truncatingIfNeeded: bay.temperatureC)
                 p[off + 0x0a] = bay.lifeRemainingPercent
-                p[off + 0x0b] = bay.isSSD ? 0 : 1       // rpm code
+                // OEM rpm code: drives report 36 (7200 RPM = code × 200, per
+                // DDUtils::GetDriveRotationalSpeed), SSDs report 1 (non-rotating).
+                p[off + 0x0b] = bay.effectiveRotationalSpeedCode
                 let vm = bay.model.hasPrefix("SIM") ? bay.model : "Seagate \(bay.model)"
                 p.replaceSubrange((off + 0x0c)..<(off + 0x0c + min(0x2c, vm.utf8.count)), with: Array(vm.utf8.prefix(0x2c)))
                 let fw = bay.firmwareRevision

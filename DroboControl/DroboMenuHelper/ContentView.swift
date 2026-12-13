@@ -18,6 +18,9 @@ struct MenuHelperPopoverView: View {
         case .red, .redFlash: return Color(red: 1.00, green: 0.24, blue: 0.26)
         case .empty: return Color.white.opacity(0.14)
         case .gray: return Color.gray
+        // `DroboLEDState` lives in DroboKit, so future cases must degrade gracefully
+        // instead of becoming a compile error under the Swift 6 language mode.
+        @unknown default: return Color.white.opacity(0.20)
         }
     }
 

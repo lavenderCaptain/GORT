@@ -44,25 +44,34 @@ public enum ESASubPage: UInt8, CaseIterable, Sendable {
     case kernelInterface   = 0x82
 }
 
+/// Vendor-specific 0xea system operation opcodes (CDB[3]).
+/// Grounded in DDService64d (`ESASCSISession::*` / `ESAMPDevice::*`) and VxWorks
+/// `processESAManagementCommand`.
 public enum ESASysOp: UInt8, Sendable {
     case formatESA             = 0x02 // DESTRUCTIVE — never exposed without explicit unlock + double confirmation
-    case restartESA            = 0x03
+    case restartESA            = 0x03 // Soft restart of the controller
+    case uploadDiagnostics     = 0x04 // Diagnostics catalog (cdb[9]=0xff) & per-file download
     case identifyESA           = 0x06 // Blink front-panel LEDs
-    case setCapacityLEDs       = 0x08
-    case setFlashOrDemoConfig  = 0x09
-    case runESACommand         = 0x0a
-    case setUsedCapacity       = 0x0b
-    case standbyESA            = 0x0d
-    case resizeLUNs            = 0x0f
-    case partitionFormatESA    = 0x10
-    case powerOffESA           = 0x17
-    case setDimLevel           = 0x18
-    case getNextUniqueLUNID    = 0x20
-    case getDimLevel           = 0x21
-    case userEventLog          = 0x22
-    case revertFirmware        = 0x80
-    case getLUNsInfoEx2        = 0x83
-    case getLunInitiatorExtra  = 0x84
+    case lockedDiags           = 0x07 // Locked diagnostics dump (DO_ESA_LOCKEDDIAGS)
+    case setCapacityLEDs       = 0x08 // Override front-panel blue LED bar count
+    case setFlashOrDemoConfig  = 0x09 // Flash / demo mode configuration
+    case runESACommand         = 0x0a // Diagnostic / shell command passthrough
+    case setUsedCapacity       = 0x0b // Push OS-reported used bytes per LUN
+    case oldFormatFAT32        = 0x0c // Legacy FAT32 partition format
+    case standbyESA            = 0x0d // Graceful standby / spin-down
+    case formatStatusQuery     = 0x0e // Poll async format completion (0 = done, 0x10 = busy)
+    case resizeLUNs            = 0x0f // Resize thin-provisioned LUN capacity
+    case partitionFormatESA    = 0x10 // Partition + format + label LUN
+    case createLUN             = 0x12 // Provision new LUN: [be64 cap, lunID, 0, be16 uniqueID]
+    case deleteLUN             = 0x13 // De-provision LUN:  [be16 uniqueID, lunID, 0]
+    case powerOffESA           = 0x17 // Full controller power off
+    case setDimLevel           = 0x18 // Set front-panel LED brightness (1..10)
+    case getNextUniqueLUNID    = 0x20 // Allocate next monotonically increasing unique LUN ID
+    case getDimLevel           = 0x21 // Read front-panel LED brightness (BE16)
+    case userEventLog          = 0x22 // Stream user event log
+    case revertFirmware        = 0x80 // Revert to backup firmware bank
+    case getLUNsInfoEx2        = 0x83 // Paged extended LUN table + active iSCSI initiators
+    case getLunInitiatorExtra  = 0x84 // Extra initiator metadata per LUN
 }
 
 // MARK: - Decoded Domain Models
@@ -297,6 +306,30 @@ public struct ESADriveBay: Identifiable, Equatable, Sendable {
 
     public var isPopulated: Bool {
         physicalCapacity > 0 || (rawStatus & 0x0F) != 0x07
+    }
+
+    /// Capacity to use for pool/display math. The physical-capacity field is the
+    /// authoritative raw size, but some firmware paths legitimately leave it at
+    /// zero on a populated bay while reporting the managed capacity — falling
+    /// back keeps the pool-by-drives equation alive instead of showing "0 B raw".
+    public var effectiveCapacity: UInt64 {
+        physicalCapacity > 0 ? physicalCapacity : managedCapacity
+    }
+
+    /// Human-readable spindle speed, exactly as the OEM Dashboard renders it
+    /// (`DDUtils::GetDriveRotationalSpeed` in Drobo Dashboard.app): the wire
+    /// code is multiplied by 200 (`imull $0xc8`), so the live B810i's code 36
+    /// is a 7200 RPM drive — NOT 3600. Code 0 is reported as "Unknown" and
+    /// code 1 (SSDs / non-rotating media) as "Non-rotating".
+    public var rotationalSpeedText: String {
+        switch rotationalSpeedCode {
+        case 0:
+            return "Unknown"
+        case 1:
+            return "Non-rotating"
+        default:
+            return "\(Int(rotationalSpeedCode) * 200) RPM"
+        }
     }
 
     public init(
@@ -851,17 +884,34 @@ public enum ESAModePageCodec {
 
     // MARK: 0x03 ESASlotInfo (parse @ 0x10009cfb0 + ESASlotInfoStruct::parse @ 0x10009cce4)
 
-    public static func parseSlotInfo(_ raw: Data, recordStride: Int = 0x44) throws -> [ESADriveBay] {
+    /// OEM record stride is 0x48, not 0x44: `ESASlotInfoStruct::calculateSize`
+    /// in DDService64d lays out slotID @ +2, BE64 capacities @ +3/+0x0b, status
+    /// @ +0x13, vendor @ +0x14 (0x20 bytes), model @ +0x34 (0x11 bytes of
+    /// storage incl. the NUL terminator at +0x44), then padding to 0x48.
+    /// Walking at 0x44 drifts by 4 bytes per record, so every bay after the
+    /// first read garbage capacities/models. A buffer that exactly fits the
+    /// legacy 0x44 layout (and cannot fit 0x48) still decodes via the fallback.
+    public static func parseSlotInfo(_ raw: Data, recordStride: Int = 0x48) throws -> [ESADriveBay] {
         let page = extractModePageSlice(raw)
         return try page.withUnsafeBytes { rawBuf in
             let b = rawBuf.bindMemory(to: UInt8.self)
             try validateHeader(b, expectedSubPage: 0x03, minLength: 5, context: "ESASlotInfo")
             let count = Int(b[4])
             guard count > 0, b.count > 5 else { return [] }
+            // Legacy exact-fit fallback: only when the page physically holds
+            // `count` × 0x44 records but not `count` × 0x48 records.
+            let stride: Int
+            if recordStride == 0x48, b.count < 5 + count * 0x48, b.count >= 5 + count * 0x44 {
+                stride = 0x44
+            } else {
+                stride = recordStride
+            }
             var bays: [ESADriveBay] = []
             var offset = 5
             for _ in 0..<count {
-                guard offset + recordStride <= b.count else { break }
+                // Fields end at the model field (+0x34 + 0x10 chars = +0x44);
+                // the trailing pad bytes of the final record may be absent.
+                guard offset + 0x44 <= b.count else { break }
                 let slotID = b[offset + 2]
                 let physCap = Wire.be64(b, offset + 3)
                 let mgdCap = Wire.be64(b, offset + 0x0b)
@@ -876,7 +926,7 @@ public enum ESAModePageCodec {
                     physicalCapacity: physCap,
                     managedCapacity: mgdCap
                 ))
-                offset += recordStride
+                offset += stride
             }
             return bays
         }
@@ -1151,6 +1201,25 @@ public enum ESAModePageCodec {
         }
     }
 
+    public static func generateOptions(
+        yellowWhole: UInt8,
+        redWhole: UInt8,
+        realtimeDataCheck: Bool,
+        scrubType: UInt8 = 0,
+        scrubParam: UInt32 = 0
+    ) -> Data {
+        let total = 0x0d
+        var buf = [UInt8](repeating: 0, count: total)
+        buf[0] = ESACDB.modePageCode
+        buf[1] = ESASubPage.options.rawValue
+        Wire.putBE16(&buf, 2, UInt16(total - 4))
+        buf[4] = yellowWhole
+        buf[5] = redWhole
+        buf[6] = (realtimeDataCheck ? 0x10 : 0x00) | (scrubType & 0x0f)
+        Wire.putBE32(&buf, 7, scrubParam)
+        return Data(buf)
+    }
+
     // MARK: 0x31 ESAOptions2 (parse @ 0x10009fb22)
 
     public static func parseOptions2(_ raw: Data) throws -> ESAOptions2Page {
@@ -1173,7 +1242,49 @@ public enum ESAModePageCodec {
         }
     }
 
-    // MARK: 0x32 ESAModePageB1200NetworkInterfaces (parse @ 0x10009ff6a)
+    public static func generateOptions2(
+        featureStatesMask: UInt64,
+        spinDownDelayMinutes: UInt16,
+        port1IP: String,
+        port1Mask: String,
+        port1Gateway: String,
+        port1MTU: UInt16,
+        port2IP: String,
+        port2Mask: String,
+        port2Gateway: String,
+        port2MTU: UInt16
+    ) -> Data {
+        let total = 0x200
+        var buf = [UInt8](repeating: 0, count: total)
+        buf[0] = ESACDB.modePageCode
+        buf[1] = ESASubPage.options2.rawValue
+        Wire.putBE16(&buf, 2, UInt16(total - 4))
+        Wire.putBE64(&buf, 4, featureStatesMask)
+        Wire.putBE16(&buf, 0x0c, spinDownDelayMinutes)
+        func putIP(_ s: String, _ off: Int) {
+            let parts = s.split(separator: ".").compactMap { UInt8($0) }
+            guard parts.count == 4 else { return }
+            buf.replaceSubrange(off..<(off + 4), with: parts)
+        }
+        putIP(port1IP, 0x0e); putIP(port1Mask, 0x12); putIP(port1Gateway, 0x16)
+        Wire.putBE16(&buf, 0x1a, port1MTU)
+        putIP(port2IP, 0x1c); putIP(port2Mask, 0x20); putIP(port2Gateway, 0x24)
+        Wire.putBE16(&buf, 0x28, port2MTU)
+        return Data(buf)
+    }
+
+    // MARK: 0x32 ESAModePageB1200NetworkInterfaces (parse @ 0x10009ff6a, getConfigForB1200 @ 0x1000873c8)
+    //
+    // Record layout (4 x 0x50 bytes starting at offset 0x08):
+    //   +0x00  BE32  featureSupported / flags
+    //   +0x04  BE32  featureStates / port index
+    //   +0x08  IPv4  address
+    //   +0x0c  IPv4  subnet mask
+    //   +0x10  IPv4  gateway
+    //   +0x14  IPv4  DNS1
+    //   +0x18  IPv4  DNS2
+    //   +0x1c  BE32  MTUSize (verified from ESAMPDevice::getConfigForB1200)
+    //   +0x20  char[0x20] MAC address / interface label
 
     public static func parseNetworkInterfaces(_ raw: Data) throws -> [ESANetworkInterfaceInfo] {
         let page = extractModePageSlice(raw)
@@ -1183,10 +1294,10 @@ public enum ESAModePageCodec {
             var out: [ESANetworkInterfaceInfo] = []
             for idx in 0..<4 {
                 let base = 0x08 + idx * 0x50
-                let ip = Wire.ipv4String(Wire.be32(b, base + 0x04))
-                let mask = Wire.ipv4String(Wire.be32(b, base + 0x08))
-                let gw = Wire.ipv4String(Wire.be32(b, base + 0x0c))
-                let mtu = Wire.be32(b, base + 0x10)
+                let ip = Wire.ipv4String(Wire.be32(b, base + 0x08))
+                let mask = Wire.ipv4String(Wire.be32(b, base + 0x0c))
+                let gw = Wire.ipv4String(Wire.be32(b, base + 0x10))
+                let mtu = Wire.be32(b, base + 0x1c)
                 let label = Wire.cString(b, base + 0x20, maxLength: 0x20)
                 out.append(ESANetworkInterfaceInfo(
                     id: idx,
@@ -1317,42 +1428,62 @@ public enum ESAModePageCodec {
                 guard b.count >= 3 else {
                     throw ESAError.truncatedData(expected: 3, actual: b.count, context: "LUNInfoEx2 batch")
                 }
+                let version = b[0]
                 let count = Int(b[1])
-                // Walk records with their real (variable) stride to learn the true total length.
-                var strideEnd = 3
-                var strides: [(base: Int, blocks: Int)] = []
-                strides.reserveCapacity(count)
-                for _ in 0..<count {
-                    guard strideEnd + 0x11d <= b.count else {
-                        throw ESAError.truncatedData(
-                            expected: strideEnd + 0x11d, actual: b.count, context: "LUNInfoEx2 batch"
-                        )
+                // Version >= 2 includes trailing 4-byte IP per initiator (0xe0 IQN + 4 IP = 0xe4);
+                // version < 2 normally omits the IP array (0xe0 per initiator), though some
+                // firmware batches with initiators still emit 0xe4 — auto-detect if needed.
+                func computeStrides(perInitiator: Int) -> (end: Int, strides: [(base: Int, blocks: Int)])? {
+                    var pos = 3
+                    var list: [(base: Int, blocks: Int)] = []
+                    list.reserveCapacity(count)
+                    for _ in 0..<count {
+                        guard pos + 0x11d <= b.count else { return nil }
+                        let blocks = min(4, Int(b[pos + 0x107]))
+                        list.append((pos, blocks))
+                        pos += 0x11d + blocks * perInitiator
                     }
-                    let blocks = Int(b[strideEnd + 0x107])
-                    strides.append((strideEnd, blocks))
-                    strideEnd += 0x11d + blocks * 0xe4
+                    guard pos <= b.count else { return nil }
+                    return (pos, list)
                 }
-                guard b.count == strideEnd else {
+
+                let preferredBytes = version >= 2 ? 0xe4 : 0xe0
+                let altBytes = version >= 2 ? 0xe0 : 0xe4
+                let chosen: (end: Int, strides: [(base: Int, blocks: Int)], hasIP: Bool)
+                if let primary = computeStrides(perInitiator: preferredBytes),
+                   primary.end == b.count || version >= 2 {
+                    chosen = (primary.end, primary.strides, preferredBytes == 0xe4)
+                } else if let alt = computeStrides(perInitiator: altBytes), alt.end == b.count {
+                    chosen = (alt.end, alt.strides, altBytes == 0xe4)
+                } else if let primary = computeStrides(perInitiator: preferredBytes) {
+                    chosen = (primary.end, primary.strides, preferredBytes == 0xe4)
+                } else {
                     throw ESAError.truncatedData(
-                        expected: strideEnd, actual: b.count, context: "LUNInfoEx2 batch"
+                        expected: 3 + count * 0x11d, actual: b.count, context: "LUNInfoEx2 batch"
                     )
                 }
+
+                let hasIPArray = chosen.hasIP
                 // Batches overlap at slot boundaries (the firmware resumes from a slot index,
                 // not a LUN id), so a LUN can appear in two consecutive batches. First seen wins.
-                for (base, blocks) in strides {
+                for (base, blocks) in chosen.strides {
                     let lunID = b[base]
                     if seenIDs.contains(lunID) { continue }
                     seenIDs.insert(lunID)
                     let uniqueID = Wire.be16(b, base + 3)
                     let iqn = Wire.cString(b, base + 5, maxLength: 0x7f)
                     // Connected initiators: one 0xe0-wide ASCII IQN block per initiator at
-                    // base+0x11d, then a packed array of 4-byte big-endian IP octets.
+                    // base+0x11d, then (when version >= 2) a packed array of 4-byte IP octets.
                     var initiators: [String] = []
                     let ipArray = base + 0x11d + blocks * 0xe0
                     for k in 0..<blocks {
                         let name = Wire.cString(b, base + 0x11d + k * 0xe0, maxLength: 0xdf)
-                        let ip = "\(b[ipArray + k * 4]).\(b[ipArray + k * 4 + 1]).\(b[ipArray + k * 4 + 2]).\(b[ipArray + k * 4 + 3])"
-                        initiators.append("\(name) @ \(ip)")
+                        if hasIPArray && ipArray + k * 4 + 3 < b.count {
+                            let ip = "\(b[ipArray + k * 4]).\(b[ipArray + k * 4 + 1]).\(b[ipArray + k * 4 + 2]).\(b[ipArray + k * 4 + 3])"
+                            initiators.append("\(name) @ \(ip)")
+                        } else {
+                            initiators.append(name)
+                        }
                     }
                     // Volume name: UTF-16LE run in the name window (offset varies per record;
                     // absent in unnamed batches). Scan for the first low-byte/zero high-byte pair.
@@ -1403,8 +1534,8 @@ public enum ESAModePageCodec {
             Wire.putBE16(&out, base + 3, rec.uniqueID)
             let iqnBytes = Array(rec.iqn.utf8.prefix(0x7f))
             out.replaceSubrange((base + 5)..<(base + 5 + iqnBytes.count), with: iqnBytes)
-            let nameBytes = Array(rec.name.utf16)
-            if !rec.name.isEmpty {
+            let nameBytes = Array(rec.name.utf16.prefix(0x68))
+            if !nameBytes.isEmpty {
                 for (j, unit) in nameBytes.enumerated() {
                     out[base + 0x35 + j * 2] = UInt8(unit & 0xFF)
                     out[base + 0x36 + j * 2] = UInt8(unit >> 8)

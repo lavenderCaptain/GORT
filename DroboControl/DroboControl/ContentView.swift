@@ -2,9 +2,13 @@
 //  ContentView.swift
 //  DroboControl
 //
-//  Main NavigationSplitView shell: real-hardware-first (UDP 5002 discovery +
-//  TCP 5001 read-only probe on launch), opt-in Demo Mode toggle for the
-//  simulator scenario picker, Read-Only Safe Mode lock, connection sheet, Previews.
+//  Main NavigationSplitView shell for DroboControl:
+//  - Sidebar navigation across Overview & Bays, iSCSI Volumes, Network & Settings,
+//    and Event & Safety Log.
+//  - Persistent Discovered Devices switcher showing both DroboSim instances and
+//    real B810i hardware (never losing live hardware when switching to DroboSim).
+//  - Read-Only Safe Mode lock in the toolbar to protect live hardware from
+//    accidental MODE SELECT / Data-Out writes.
 //
 
 import SwiftUI
@@ -23,132 +27,122 @@ struct ContentView: View {
     var body: some View {
         NavigationSplitView {
             List(selection: $selectedSection) {
-                Section("B810i Array") {
+                Section("Array") {
                     ForEach(SidebarSection.allCases) { item in
                         Label(item.rawValue, systemImage: item.icon)
                             .tag(item)
                     }
                 }
 
-                Section("Connection Source") {
-                    if store.isSimulated {
-                        Label("Simulator (Demo)", systemImage: "cpu")
-                            .foregroundStyle(.orange)
+                Section {
+                    if store.discovered.isEmpty {
+                        Text("No devices discovered yet")
                             .font(.caption)
-                    } else if store.isConnected {
-                        Label(store.savedHostAddress, systemImage: "bolt.horizontal.circle.fill")
-                            .foregroundStyle(.green)
-                            .font(.caption.monospaced())
-                    } else {
-                        Label("Not Connected", systemImage: "externaldrive.badge.questionmark")
                             .foregroundStyle(.secondary)
-                            .font(.caption)
+                    } else {
+                        ForEach(store.discovered) { hit in
+                            DeviceSidebarRow(hit: hit, store: store)
+                        }
                     }
-                    Button {
-                        hostInput = store.savedHostAddress
-                        showingConnectSheet = true
-                    } label: {
-                        Label("Connect to B810i…", systemImage: "antenna.radiowaves.left.and.right")
-                    }
-                    .buttonStyle(.link)
+
                     Button {
                         Task { await store.scanNetwork() }
                     } label: {
-                        Label(store.isScanning ? "Scanning network…" : "Scan Network…", systemImage: "magnifyingglass.circle")
+                        Label(
+                            store.isScanning ? "Scanning Network…" : "Scan Network",
+                            systemImage: "arrow.trianglehead.2.clockwise"
+                        )
                     }
-                    .buttonStyle(.link)
                     .disabled(store.isScanning)
-                    if !store.discovered.isEmpty {
-                        ForEach(store.discovered) { hit in
-                            Button {
-                                Task { await store.connectToDiscovered(hit) }
-                            } label: {
-                                Label(hit.serialOrName.isEmpty ? hit.sourceAddress : "\(hit.serialOrName) · \(hit.sourceAddress)",
-                                      systemImage: "externaldrive.fill")
-                            }
-                            .buttonStyle(.plain)
-                            .font(.caption.monospaced())
-                            .help("UDP 5002 responder \(hit.sourceAddress) (DRINETTM framed: \(hit.isDRINETTMFramed ? "yes" : "no"))")
+
+                    Button {
+                        hostInput = store.savedHostAddress.isEmpty ? "127.0.0.1" : store.savedHostAddress
+                        showingConnectSheet = true
+                    } label: {
+                        Label("Connect by IP…", systemImage: "plus.circle")
+                    }
+
+                    if store.isConnected {
+                        Button(role: .destructive) {
+                            Task { await store.disconnect() }
+                        } label: {
+                            Label("Disconnect", systemImage: "eject")
                         }
                     }
+                } header: {
+                    Text("Devices")
                 }
 
-                Section("Demo Mode") {
+                Section("Simulator Mock") {
                     Toggle(isOn: Binding(
                         get: { store.demoModeEnabled },
                         set: { newValue in Task { await store.setDemoMode(newValue) } }
                     )) {
-                        Label("Simulated B810i", systemImage: "sparkles.tv")
+                        Label("In-App Scenarios", systemImage: "sparkles.tv")
                     }
-                    .help("Opt-in demo: simulated B810i health scenarios. Off by default — the app probes real hardware first and never pre-loads demo data.")
+                    .help("Optional offline mock scenarios (no network). Turn off to talk to DroboSim or real hardware.")
                 }
             }
-            .navigationSplitViewColumnWidth(min: 210, ideal: 230)
+            .listStyle(.sidebar)
+            .navigationSplitViewColumnWidth(min: 220, ideal: 245, max: 290)
         } detail: {
             Group {
                 if let snap = store.snapshot {
                     switch selectedSection ?? .overview {
                     case .overview:
-                        OverviewDashboardView(snapshot: snap, store: store)
+                        OverviewDashboardView(snapshot: snap, store: store, onOpenLog: {
+                            selectedSection = .activity
+                        })
                     case .volumes:
                         VolumesListView(snapshot: snap, store: store)
                     case .network:
                         NetworkAndSettingsView(snapshot: snap, store: store)
                     case .activity:
-                        ActivityLogView(store: store)
+                        EventLogSectionView(store: store)
                     }
                 } else if store.isDiscovering {
                     ContentUnavailableView {
-                        Label("Searching for a Drobo B810i", systemImage: "magnifyingglass")
+                        Label("Scanning for Drobo Devices", systemImage: "magnifyingglass")
                     } description: {
-                        Text("Probing the last connected host, then broadcasting a UDP 5002 discovery probe…")
+                        Text("Broadcasting UDP 5002 discovery probe and listening for 310-byte GORTMGMT callbacks…")
                     } actions: {
-                        Button("Enter Host Manually…") {
-                            hostInput = store.savedHostAddress
+                        Button("Connect by IP…") {
+                            hostInput = store.savedHostAddress.isEmpty ? "127.0.0.1" : store.savedHostAddress
                             showingConnectSheet = true
-                        }
-                    }
-                } else if let err = store.lastError {
-                    ContentUnavailableView {
-                        Label("No Drobo B810i Connected", systemImage: "externaldrive.badge.questionmark")
-                    } description: {
-                        Text(err)
-                    } actions: {
-                        Button("Retry Discovery") {
-                            Task { await store.discoverAndConnect() }
-                        }
-                        .buttonStyle(.borderedProminent)
-                        Button("Connect to B810i…") {
-                            hostInput = store.savedHostAddress
-                            showingConnectSheet = true
-                        }
-                        if store.demoModeEnabled {
-                            Button("Open Demo (Healthy Scenario)") {
-                                Task { await store.switchToSimulation(.healthy) }
-                            }
-                        } else {
-                            Button("Enable Demo Mode…") {
-                                Task {
-                                    await store.setDemoMode(true)
-                                    await store.switchToSimulation(.healthy)
-                                }
-                            }
-                            .help("Opt-in simulator — shows a simulated B810i in a healthy state. Writes stay blocked unless Safe Mode is unlocked.")
                         }
                     }
                 } else {
-                    ProgressView("Polling Drobo B810i over GORTMGMT…")
+                    UnconnectedDeviceChooserView(
+                        store: store,
+                        onEnterHost: {
+                            hostInput = store.savedHostAddress.isEmpty ? "127.0.0.1" : store.savedHostAddress
+                            showingConnectSheet = true
+                        }
+                    )
                 }
             }
             .navigationTitle(store.snapshot?.settings.name ?? "DroboControl")
-            .navigationSubtitle(
-                store.isSimulated
-                    ? "Simulated B810i (Demo Mode)"
-                    : (store.isConnected ? "Live TCP 5001 (\(store.savedHostAddress))" : "Real Hardware First · Read-Only")
-            )
+            .navigationSubtitle(subtitleText)
             .toolbar {
                 ToolbarItemGroup(placement: .primaryAction) {
-                    if store.isSimulated {
+                    // Simulator fault-injection menu (shown only when connected to DroboSim or Mock Demo)
+                    if store.isConnectedToSimulatorProcess {
+                        Menu {
+                            Button("Start Rebuild Simulation") {
+                                Task { await store.sendSimControl("/status/rebuild") }
+                            }
+                            Button("Trigger Low-Space Warning") {
+                                Task { await store.sendSimControl("/status/lowspace") }
+                            }
+                            Divider()
+                            Button("Restore All Healthy") {
+                                Task { await store.sendSimControl("/status/healthy") }
+                            }
+                        } label: {
+                            Label("Sim Lab", systemImage: "flask")
+                        }
+                        .help("Inject faults or restore health on the running DroboSim process (TCP 5080)")
+                    } else if store.isSimulated {
                         Menu {
                             ForEach(SimulatedB810iTransport.Scenario.allCases, id: \.self) { sc in
                                 Button {
@@ -163,20 +157,23 @@ struct ContentView: View {
                                 }
                             }
                         } label: {
-                            Label("Scenario: \(store.currentScenario.rawValue)", systemImage: "sparkles.tv")
+                            Label(store.currentScenario.rawValue, systemImage: "sparkles.tv")
                         }
                     }
 
+                    // Read-Only Safe Mode lock button (guards all 0x55 MODE SELECT & Data-Out 0xea commands)
                     Button {
                         Task { await store.setReadOnlySafeMode(!store.isReadOnlyLocked) }
                     } label: {
                         Label(
-                            store.isReadOnlyLocked ? "Safe Mode (Read-Only)" : "Writes Unlocked",
-                            systemImage: store.isReadOnlyLocked ? "lock.shield.fill" : "lock.open.trianglebadge.exclamationmark.fill"
+                            store.isReadOnlyLocked ? "Safe Mode" : "Writes Unlocked",
+                            systemImage: store.isReadOnlyLocked ? "lock.shield.fill" : "lock.open.fill"
                         )
                     }
                     .tint(store.isReadOnlyLocked ? .green : .orange)
-                    .help("When Safe Mode is locked, all MODE SELECT (0x55) and Data-Out 0xea commands are blocked in software.")
+                    .help(store.isReadOnlyLocked
+                          ? "Safe Mode is ON — writes are blocked. Click to unlock management writes for this session."
+                          : "Writes are UNLOCKED for this session. Click to re-engage Read-Only Safe Mode.")
 
                     Button {
                         Task { await store.refreshNow() }
@@ -187,80 +184,229 @@ struct ContentView: View {
                 }
             }
         }
-        .frame(minWidth: 920, minHeight: 620)
+        .frame(minWidth: 960, minHeight: 640)
         .task {
             if store.mode == .unconnected && store.snapshot == nil {
                 await store.discoverAndConnect()
             }
         }
         .sheet(isPresented: $showingConnectSheet) {
-            VStack(alignment: .leading, spacing: 16) {
-                Text("Connect to Drobo B810i")
-                    .font(.headline)
-                Text("Connects directly to the B810i management port (TCP 5001, GORTMGMT) with Read-Only Safe Mode enabled — no kexts or root daemon required.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+            ConnectByIPSheet(
+                store: store,
+                hostInput: $hostInput,
+                isPresented: $showingConnectSheet
+            )
+        }
+    }
 
-                TextField("B810i Management IP (e.g. 192.168.10.42)", text: $hostInput)
-                    .textFieldStyle(.roundedBorder)
+    private var subtitleText: String {
+        if store.isSimulated {
+            return "In-App Mock Scenario"
+        }
+        if store.isConnectedToSimulatorProcess, let snap = store.snapshot {
+            return "DroboSim · \(snap.serialNumber) · \(store.savedHostAddress):5001"
+        }
+        if store.isConnected, let snap = store.snapshot {
+            return "Live Hardware · \(snap.serialNumber) · \(store.savedHostAddress):5001"
+        }
+        return "Read-Only Safe Mode"
+    }
+}
 
-                if !store.discovered.isEmpty {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("UDP 5002 responders (last scan \(store.lastScanAt.map { $0.formatted(date: .omitted, time: .shortened) } ?? "—")):")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        ForEach(store.discovered) { hit in
-                            Button {
-                                hostInput = hit.sourceAddress
-                            } label: {
-                                HStack {
-                                    Text(hit.sourceAddress)
-                                        .font(.body.monospaced())
-                                    Spacer()
-                                    Text(hit.serialOrName)
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                }
-                            }
-                            .buttonStyle(.plain)
-                        }
+// MARK: - Sidebar Device Row
+
+/// Displays a single discovered or persisted Drobo target in the sidebar with
+/// clear Simulator vs Live Hardware distinction and click-to-switch support.
+private struct DeviceSidebarRow: View {
+    let hit: DroboDiscovery.DiscoveryHit
+    let store: DroboMonitorStore
+
+    private var isSim: Bool {
+        DroboDiscovery.isSimulatorSerial(hit.serialOrName)
+    }
+
+    private var isActive: Bool {
+        store.isConnected && !store.isSimulated && store.savedHostAddress == hit.sourceAddress
+    }
+
+    var body: some View {
+        Button {
+            Task { await store.connectToDiscovered(hit) }
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: isSim ? "desktopcomputer" : "externaldrive.connected.to.line.below")
+                    .font(.body)
+                    .foregroundStyle(isActive ? Color.accentColor : (isSim ? .blue : .orange))
+                    .frame(width: 18)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 5) {
+                        Text(isSim ? "DroboSim" : "B810i")
+                            .font(.subheadline.weight(isActive ? .semibold : .medium))
+                            .foregroundStyle(.primary)
+                        Text(isSim ? "SIM" : "LIVE")
+                            .font(.system(size: 9, weight: .bold))
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1)
+                            .background((isSim ? Color.blue : Color.orange).opacity(0.15), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                            .foregroundStyle(isSim ? .blue : .orange)
                     }
+                    Text("\(hit.sourceAddress) · \(hit.serialOrName.isEmpty ? "Unknown SN" : hit.serialOrName)")
+                        .font(.caption2.monospaced())
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
                 }
 
-                HStack {
-                    Button(store.isScanning ? "Scanning…" : "Scan Network") {
-                        Task { await store.scanNetwork() }
-                    }
-                    .disabled(store.isScanning)
-                    if store.demoModeEnabled {
-                        Button("Use Simulator Instead") {
-                            showingConnectSheet = false
-                            Task { await store.switchToSimulation(.healthy) }
-                        }
-                    } else {
-                        Button("Enable Demo Mode…") {
-                            showingConnectSheet = false
-                            Task {
-                                await store.setDemoMode(true)
-                                await store.switchToSimulation(.healthy)
-                            }
-                        }
-                        .help("Opt-in simulator — no real hardware required")
-                    }
-                    Spacer()
-                    Button("Cancel", role: .cancel) {
-                        showingConnectSheet = false
-                    }
-                    Button("Connect (Read-Only)") {
-                        showingConnectSheet = false
-                        Task { await store.connectToLiveHost(hostInput) }
-                    }
-                    .buttonStyle(.borderedProminent)
+                Spacer(minLength: 4)
+
+                if isActive {
+                    Circle()
+                        .fill(.green)
+                        .frame(width: 7, height: 7)
                 }
             }
-            .padding(22)
-            .frame(width: 420)
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .help("Connect to \(hit.serialOrName) at \(hit.sourceAddress):5001 (Read-Only Safe Mode)")
+    }
+}
+
+// MARK: - Unconnected Device Chooser
+
+private struct UnconnectedDeviceChooserView: View {
+    let store: DroboMonitorStore
+    let onEnterHost: () -> Void
+
+    var body: some View {
+        VStack(spacing: 22) {
+            ContentUnavailableView {
+                Label("No Drobo Connected", systemImage: "externaldrive.badge.questionmark")
+            } description: {
+                Text(store.lastError ?? "Select a discovered device below or enter a host IP.")
+            } actions: {
+                Button("Scan Network") {
+                    Task { await store.discoverAndConnect() }
+                }
+                .buttonStyle(.borderedProminent)
+
+                Button("Connect by IP…", action: onEnterHost)
+            }
+
+            if !store.discovered.isEmpty {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("Available Devices")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.secondary)
+
+                    ForEach(store.discovered) { hit in
+                        let isSim = DroboDiscovery.isSimulatorSerial(hit.serialOrName)
+                        HStack(spacing: 12) {
+                            Text(isSim ? "SIM" : "LIVE")
+                                .font(.caption2.weight(.bold))
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 3)
+                                .background((isSim ? Color.blue : Color.orange).opacity(0.16), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                                .foregroundStyle(isSim ? .blue : .orange)
+
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(hit.serialOrName.isEmpty ? "Drobo B810i" : hit.serialOrName)
+                                    .font(.subheadline.monospaced().weight(.semibold))
+                                Text(hit.sourceAddress)
+                                    .font(.caption.monospaced())
+                                    .foregroundStyle(.secondary)
+                            }
+
+                            Spacer()
+
+                            Button("Connect") {
+                                Task { await store.connectToDiscovered(hit) }
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.small)
+                        }
+                        .droboCard(padding: 12, cornerRadius: 10)
+                    }
+                }
+                .frame(maxWidth: 520)
+                .padding(.horizontal)
+            }
+        }
+        .padding()
+    }
+}
+
+// MARK: - Connect By IP Sheet
+
+private struct ConnectByIPSheet: View {
+    let store: DroboMonitorStore
+    @Binding var hostInput: String
+    @Binding var isPresented: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Connect to Drobo B810i / DroboSim")
+                    .font(.headline)
+                Text("Opens a GORTMGMT TCP 5001 session with Read-Only Safe Mode enabled.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            TextField("Host IPv4 (e.g. 127.0.0.1 or 192.168.2.105)", text: $hostInput)
+                .textFieldStyle(.roundedBorder)
+
+            if !store.discovered.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Known Devices")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.secondary)
+                    ForEach(store.discovered) { hit in
+                        let isSim = DroboDiscovery.isSimulatorSerial(hit.serialOrName)
+                        Button {
+                            hostInput = hit.sourceAddress
+                        } label: {
+                            HStack(spacing: 8) {
+                                Text(isSim ? "SIM" : "LIVE")
+                                    .font(.system(size: 10, weight: .bold))
+                                    .foregroundStyle(isSim ? .blue : .orange)
+                                    .frame(width: 34, alignment: .leading)
+                                Text(hit.sourceAddress)
+                                    .font(.subheadline.monospaced())
+                                Spacer()
+                                Text(hit.serialOrName)
+                                    .font(.caption.monospaced())
+                                    .foregroundStyle(.secondary)
+                            }
+                            .padding(.vertical, 3)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(10)
+                .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            }
+
+            HStack {
+                Button(store.isScanning ? "Scanning…" : "Scan Network") {
+                    Task { await store.scanNetwork() }
+                }
+                .disabled(store.isScanning)
+                Spacer()
+                Button("Cancel", role: .cancel) {
+                    isPresented = false
+                }
+                Button("Connect") {
+                    isPresented = false
+                    Task { await store.connectToLiveHost(hostInput) }
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(hostInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        }
+        .padding(22)
+        .frame(width: 440)
     }
 }
 

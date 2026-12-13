@@ -22,6 +22,9 @@ struct DroboMenuHelperApp: App {
         case .rebuilding: return "externaldrive.fill.badge.timemachine"
         case .warning: return "externaldrive.trianglebadge.exclamationmark"
         case .critical: return "externaldrive.fill.badge.xmark"
+        // `DroboHealthSeverity` is a DroboKit type; keep the menu bar icon working if a
+        // future severity is added rather than failing to compile in Swift 6 mode.
+        @unknown default: return "externaldrive.badge.questionmark"
         }
     }
 

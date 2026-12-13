@@ -114,5 +114,231 @@ struct DroboKitConformanceTests {
         try await client.setDimLevel(3)
         let updated = try await client.pollSnapshot()
         #expect(updated.ledDimLevel == 3)
+        #expect(updated.networkInterfaces.first?.mtu == 9000)
+
+        // 0xea 0x22 User Event Log fetch + parser round-trip
+        let rawLog = try await client.fetchUserEventLog()
+        let parsedLog = UserEventLogParser.parse(rawLog)
+        #expect(parsedLog.software == "3.5.19 [8.11408]")
+        #expect(parsedLog.declaredNumRecords == 4)
+        #expect(parsedLog.records.count == 4)
+        #expect(parsedLog.records[0].code == 500)
+        #expect(parsedLog.records[0].message.contains("Media Vault"))
+    }
+
+    @Test("0x32 network interfaces parser reads MTUSize at +0x1c (not +0x18 DNS2)")
+    func networkInterfacesMTUOffset() throws {
+        var page = [UInt8](repeating: 0, count: 0x148)
+        page[0] = 0x7a
+        page[1] = 0x32
+        Wire.putBE16(&page, 2, 0x144)
+        Wire.putBE32(&page, 4, 1)
+        let base = 0x08
+        Wire.putBE32(&page, base + 0x00, 3)            // flags
+        Wire.putBE32(&page, base + 0x04, 1)            // portIdx
+        Wire.putBE32(&page, base + 0x08, 0xC0A8_0203)  // 192.168.2.3
+        Wire.putBE32(&page, base + 0x0c, 0xFFFF_FF00)  // 255.255.255.0
+        Wire.putBE32(&page, base + 0x10, 0xC0A8_0201)  // 192.168.2.1
+        Wire.putBE32(&page, base + 0x14, 0x0808_0808)  // DNS1 (must not leak into MTU)
+        Wire.putBE32(&page, base + 0x18, 0x0000_0000)  // DNS2 = 0 (real B810i)
+        Wire.putBE32(&page, base + 0x1c, 9000)         // MTUSize at +0x1c
+        let label = Array("eth0".utf8)
+        page.replaceSubrange((base + 0x20)..<(base + 0x20 + label.count), with: label)
+
+        let parsed = try ESAModePageCodec.parseNetworkInterfaces(Data(page))
+        #expect(parsed[0].ipAddress == "192.168.2.3")
+        #expect(parsed[0].subnetMask == "255.255.255.0")
+        #expect(parsed[0].gateway == "192.168.2.1")
+        #expect(parsed[0].mtu == 9000)
+        #expect(parsed[0].macOrName == "eth0")
+    }
+
+    @Test("UserEventLogParser strips NUL/EOT and parses live B810i records")
+    func userEventLogParserHandlesLiveFormat() {
+        let raw = "Generated on: 2026-12-12 20:00:00\r\nSoftware: 2.0.1\r\nNumRecords: 2\r\n2026-12-12 10:00:00 : 500 : Drive bay 2 healthy\r\n2026-12-12 11:00:00 : 620 : Rebuild completed\u{0004}\0"
+        let log = UserEventLogParser.parse(raw)
+        #expect(log.generatedOn == "2026-12-12 20:00:00")
+        #expect(log.software == "2.0.1")
+        #expect(log.declaredNumRecords == 2)
+        #expect(log.records.count == 2)
+        #expect(log.records[0].timestamp == "2026-12-12 10:00:00")
+        #expect(log.records[0].code == 500)
+        #expect(log.records[0].message == "Drive bay 2 healthy")
+        #expect(log.records[1].code == 620)
+        #expect(log.records[1].message == "Rebuild completed")
+    }
+
+    @Test("DroboClient preserves cached volumes across transient 0x83/0x04 errors on later polls")
+    func clientPreservesVolumesAcrossTransientErrors() async throws {
+        actor FlakyTransport: DroboTransport {
+            let backing = SimulatedB810iTransport(scenario: .healthy, readOnlyLocked: true)
+            var failLunCalls = false
+
+            var hostDescription: String { "flaky-sim" }
+            var isReadOnlyLocked: Bool { true }
+            func setReadOnlyLocked(_ locked: Bool) {}
+            func setFailLunCalls(_ fail: Bool) { failLunCalls = fail }
+            func connect() async throws {}
+            func disconnect() async {}
+
+            func dataIn(cdb: [UInt8], expectedLength: UInt32) async throws -> Data {
+                if failLunCalls {
+                    if cdb.first == 0xea && cdb.count > 3 && cdb[3] == ESASysOp.getLUNsInfoEx2.rawValue {
+                        throw ESAError.networkError("Simulated 0x83 timeout")
+                    }
+                    if cdb.first == 0x5a && cdb.count > 3 && cdb[3] == ESASubPage.lunInfo.rawValue {
+                        throw ESAError.networkError("Simulated 0x04 timeout")
+                    }
+                }
+                return try await backing.dataIn(cdb: cdb, expectedLength: expectedLength)
+            }
+
+            func dataOut(cdb: [UInt8], payload: Data, operationName: String) async throws {
+                throw ESAError.writeBlockedInReadOnlyMode(operation: operationName)
+            }
+        }
+
+        let flaky = FlakyTransport()
+        let client = DroboClient(transport: flaky)
+
+        // Poll 1: clean poll populates volumes
+        let first = try await client.pollSnapshot()
+        #expect(first.volumes.count == 2)
+
+        // Poll 2: both 0x83 and 0x04 fail transiently — volumes must NOT disappear
+        await flaky.setFailLunCalls(true)
+        let second = try await client.pollSnapshot()
+        #expect(second.volumes.count == 2)
+        #expect(await client.lastLUNInfoEx2Error != nil)
+    }
+
+    /// Regression for the “iSCSI list disappears a few seconds after connecting” report:
+    /// the app reuses a single connection for its 10 s polling loop, so repeating
+    /// `pollSnapshot()` on the *same* client must keep returning both simulated LUNs.
+    @Test("Repeated snapshot polls on one connection keep the volume list stable")
+    func clientKeepsVolumesAcrossRepeatedPolls() async throws {
+        let transport = SimulatedB810iTransport(scenario: .healthy, readOnlyLocked: true)
+        let client = DroboClient(transport: transport)
+
+        for poll in 0..<5 {
+            let snap = try await client.pollSnapshot()
+            #expect(snap.volumes.count == 2, "poll \(poll) lost volumes")
+            #expect(snap.volumes.map(\.lunID) == [0, 1], "poll \(poll) LUN ids changed")
+        }
+    }
+
+    /// Regression for the live-device reports (blank LUN list / missing pool makeup
+    /// after connect): `pollSnapshot()` previously used bare `try` per page, so one
+    /// hiccupping ancillary page (firmware 0x08, capacity 0x02, slot pages 0x35/0x03)
+    /// aborted the whole snapshot. Polling must now degrade per-page — falling back
+    /// to the last good values — and still return volumes, bays, and capacity.
+    @Test("DroboClient poll survives individual core-page failures (partial success)")
+    func clientPollSurvivesCorePageFailures() async throws {
+        actor PageFlakyTransport: DroboTransport {
+            let backing = SimulatedB810iTransport(scenario: .healthy, readOnlyLocked: true)
+            var failCorePages = false
+
+            var hostDescription: String { "page-flaky-sim" }
+            var isReadOnlyLocked: Bool { true }
+            func setReadOnlyLocked(_ locked: Bool) {}
+            func setFailCorePages(_ fail: Bool) { failCorePages = fail }
+            func connect() async throws {}
+            func disconnect() async {}
+
+            func dataIn(cdb: [UInt8], expectedLength: UInt32) async throws -> Data {
+                if failCorePages, cdb.first == 0x5a, cdb.count > 3 {
+                    // Fail firmware (0x08), capacity (0x02), and both slot pages.
+                    let failing: Set<UInt8> = [
+                        ESASubPage.firmwareInfo.rawValue,
+                        ESASubPage.capacityInfo.rawValue,
+                        ESASubPage.slotInfo2.rawValue,
+                        ESASubPage.slotInfo.rawValue
+                    ]
+                    if failing.contains(cdb[3]) {
+                        throw ESAError.networkError("Simulated page 0x\(String(format: "%02x", cdb[3])) timeout")
+                    }
+                }
+                return try await backing.dataIn(cdb: cdb, expectedLength: expectedLength)
+            }
+
+            func dataOut(cdb: [UInt8], payload: Data, operationName: String) async throws {
+                throw ESAError.writeBlockedInReadOnlyMode(operation: operationName)
+            }
+        }
+
+        let flaky = PageFlakyTransport()
+        let client = DroboClient(transport: flaky)
+
+        let first = try await client.pollSnapshot()
+        #expect(first.volumes.count == 2)
+        #expect(first.bays.count == 8)
+        #expect(first.capacity.totalProtected == 40_000_000_000_000)
+
+        await flaky.setFailCorePages(true)
+        let second = try await client.pollSnapshot()
+        #expect(second.volumes.count == 2, "core-page failures must not blank the LUN list")
+        #expect(second.bays.count == 8, "slot-page failures must keep last known bays")
+        #expect(second.capacity.totalProtected == first.capacity.totalProtected,
+                "capacity failure must keep last known pool numbers")
+        #expect(second.firmware.displayVersion == first.firmware.displayVersion)
+        #expect(await client.lastPollPageError != nil)
+    }
+
+    /// A poll that completes *successfully* but reports zero LUNs must not immediately
+    /// wipe the cached list (e.g. the target briefly returning a zero-length page while
+    /// restarting). The empty result is only accepted once it repeats on consecutive polls,
+    /// so genuinely deleting every LUN still clears the UI within two cycles.
+    @Test("A single clean empty LUN poll is ignored; a repeated one is accepted")
+    func clientToleratesOneCleanEmptyPoll() async throws {
+        /// Wraps the healthy simulator and can return *successful* empty LUN responses.
+        actor EmptyLunTransport: DroboTransport {
+            let backing = SimulatedB810iTransport(scenario: .healthy, readOnlyLocked: true)
+            var emptyLunCalls = false
+
+            var hostDescription: String { "empty-lun-sim" }
+            var isReadOnlyLocked: Bool { true }
+            func setReadOnlyLocked(_ locked: Bool) {}
+            func setEmptyLunCalls(_ empty: Bool) { emptyLunCalls = empty }
+            func connect() async throws {}
+            func disconnect() async {}
+
+            func dataIn(cdb: [UInt8], expectedLength: UInt32) async throws -> Data {
+                if emptyLunCalls {
+                    // 0x83 getLUNsInfoEx2: single final batch, version 2, zero records.
+                    if cdb.first == 0xea, cdb.count > 3,
+                       cdb[3] == ESASysOp.getLUNsInfoEx2.rawValue {
+                        return Data([0x02, 0x00, 0x01])
+                    }
+                    // 0x5a MODE SENSE 0x04: valid page header declaring zero LUNs.
+                    if cdb.first == 0x5a, cdb.count > 3,
+                       cdb[3] == ESASubPage.lunInfo.rawValue {
+                        var page = [UInt8](repeating: 0, count: 0x135)
+                        page[0] = 0x3a
+                        page[1] = 0x04
+                        page[4] = 0x00
+                        return Data(page)
+                    }
+                }
+                return try await backing.dataIn(cdb: cdb, expectedLength: expectedLength)
+            }
+
+            func dataOut(cdb: [UInt8], payload: Data, operationName: String) async throws {
+                throw ESAError.writeBlockedInReadOnlyMode(operation: operationName)
+            }
+        }
+
+        let transport = EmptyLunTransport()
+        let client = DroboClient(transport: transport)
+
+        #expect(try await client.pollSnapshot().volumes.count == 2)
+
+        // First clean empty poll: cache must be retained.
+        await transport.setEmptyLunCalls(true)
+        let firstEmpty = try await client.pollSnapshot()
+        #expect(firstEmpty.volumes.count == 2, "single empty poll wiped the list")
+
+        // Second consecutive clean empty poll: this is treated as a genuine empty state.
+        let secondEmpty = try await client.pollSnapshot()
+        #expect(secondEmpty.volumes.isEmpty, "repeated empty polls should be accepted")
     }
 }

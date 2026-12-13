@@ -218,10 +218,16 @@ struct AcceptanceTests {
         #expect(slot2.count == 8)
         #expect(slot2[0].slotID == 0)
         #expect(slot2[0].physicalCapacity == 8_000_000_000_000)
-        // and the 0x03 fallback also parses
+        // OEM rotational code 36 → Dashboard renders 7200 RPM (code × 200)
+        #expect(slot2[0].rotationalSpeedCode == 36)
+        #expect(slot2[0].rotationalSpeedText == "7200 RPM")
+        // and the 0x03 fallback also parses (OEM 0x48 stride, request within
+        // ESASlotInfo::getMaximumModePageSize = 0x360: 5 + 8×0x48 = 0x245)
         let slot1 = try ESAModePageCodec.parseSlotInfo(
-            try t.modeSense(subPage: 0x03, payloadSize: 0x365))
+            try t.modeSense(subPage: 0x03, payloadSize: 0x245))
         #expect(slot1.count == 8)
+        #expect(slot1[1].physicalCapacity == 8_000_000_000_000)
+        #expect(slot1[1].model == "ST8000NM0005")
 
         // volumes: 0x04 page + 0x83 LUNInfoEx2 (authoritative)
         let lunPage = try ESAModePageCodec.parseLUNInfo(

@@ -312,6 +312,30 @@ public struct ESADriveBay: Identifiable, Equatable, Sendable {
         physicalCapacity > 0 || (rawStatus & 0x0F) != 0x07
     }
 
+    /// Capacity to use for pool/display math. The physical-capacity field is the
+    /// authoritative raw size, but some firmware paths legitimately leave it at
+    /// zero on a populated bay while reporting the managed capacity — falling
+    /// back keeps the pool-by-drives equation alive instead of showing "0 B raw".
+    public var effectiveCapacity: UInt64 {
+        physicalCapacity > 0 ? physicalCapacity : managedCapacity
+    }
+
+    /// Human-readable spindle speed, exactly as the OEM Dashboard renders it
+    /// (`DDUtils::GetDriveRotationalSpeed` in Drobo Dashboard.app): the wire
+    /// code is multiplied by 200 (`imull $0xc8`), so the live B810i's code 36
+    /// is a 7200 RPM drive — NOT 3600. Code 0 is reported as "Unknown" and
+    /// code 1 (SSDs / non-rotating media) as "Non-rotating".
+    public var rotationalSpeedText: String {
+        switch rotationalSpeedCode {
+        case 0:
+            return "Unknown"
+        case 1:
+            return "Non-rotating"
+        default:
+            return "\(Int(rotationalSpeedCode) * 200) RPM"
+        }
+    }
+
     public init(
         slotID: UInt8,
         rawStatus: UInt8,
@@ -864,17 +888,34 @@ public enum ESAModePageCodec {
 
     // MARK: 0x03 ESASlotInfo (parse @ 0x10009cfb0 + ESASlotInfoStruct::parse @ 0x10009cce4)
 
-    public static func parseSlotInfo(_ raw: Data, recordStride: Int = 0x44) throws -> [ESADriveBay] {
+    /// OEM record stride is 0x48, not 0x44: `ESASlotInfoStruct::calculateSize`
+    /// in DDService64d lays out slotID @ +2, BE64 capacities @ +3/+0x0b, status
+    /// @ +0x13, vendor @ +0x14 (0x20 bytes), model @ +0x34 (0x11 bytes of
+    /// storage incl. the NUL terminator at +0x44), then padding to 0x48.
+    /// Walking at 0x44 drifts by 4 bytes per record, so every bay after the
+    /// first read garbage capacities/models. A buffer that exactly fits the
+    /// legacy 0x44 layout (and cannot fit 0x48) still decodes via the fallback.
+    public static func parseSlotInfo(_ raw: Data, recordStride: Int = 0x48) throws -> [ESADriveBay] {
         let page = extractModePageSlice(raw)
         return try page.withUnsafeBytes { rawBuf in
             let b = rawBuf.bindMemory(to: UInt8.self)
             try validateHeader(b, expectedSubPage: 0x03, minLength: 5, context: "ESASlotInfo")
             let count = Int(b[4])
             guard count > 0, b.count > 5 else { return [] }
+            // Legacy exact-fit fallback: only when the page physically holds
+            // `count` × 0x44 records but not `count` × 0x48 records.
+            let stride: Int
+            if recordStride == 0x48, b.count < 5 + count * 0x48, b.count >= 5 + count * 0x44 {
+                stride = 0x44
+            } else {
+                stride = recordStride
+            }
             var bays: [ESADriveBay] = []
             var offset = 5
             for _ in 0..<count {
-                guard offset + recordStride <= b.count else { break }
+                // Fields end at the model field (+0x34 + 0x10 chars = +0x44);
+                // the trailing pad bytes of the final record may be absent.
+                guard offset + 0x44 <= b.count else { break }
                 let slotID = b[offset + 2]
                 let physCap = Wire.be64(b, offset + 3)
                 let mgdCap = Wire.be64(b, offset + 0x0b)
@@ -889,7 +930,7 @@ public enum ESAModePageCodec {
                     physicalCapacity: physCap,
                     managedCapacity: mgdCap
                 ))
-                offset += recordStride
+                offset += stride
             }
             return bays
         }

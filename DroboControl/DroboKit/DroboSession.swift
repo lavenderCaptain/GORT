@@ -10,6 +10,131 @@
 import Foundation
 import Network
 
+// MARK: - Device User Event Log (0xea Sysop 0x22)
+
+/// One parsed record from the device's persistent user event log (`0xea` `0x22`).
+public struct UserEventRecord: Identifiable, Equatable, Sendable {
+    public let id: Int
+    public let timestamp: String
+    public let code: Int?
+    public let message: String
+    public let raw: String
+
+    public init(id: Int, timestamp: String, code: Int?, message: String, raw: String) {
+        self.id = id
+        self.timestamp = timestamp
+        self.code = code
+        self.message = message
+        self.raw = raw
+    }
+}
+
+/// Complete user event log response fetched via `ESASysOp.userEventLog` (`0x22`).
+public struct UserEventLog: Equatable, Sendable {
+    public let generatedOn: String?
+    public let software: String?
+    public let declaredNumRecords: Int?
+    public let totalBytes: Int
+    public let records: [UserEventRecord]
+
+    public var isEmpty: Bool { records.isEmpty }
+
+    public init(
+        generatedOn: String? = nil,
+        software: String? = nil,
+        declaredNumRecords: Int? = nil,
+        totalBytes: Int = 0,
+        records: [UserEventRecord]
+    ) {
+        self.generatedOn = generatedOn
+        self.software = software
+        self.declaredNumRecords = declaredNumRecords
+        self.totalBytes = totalBytes
+        self.records = records
+    }
+}
+
+/// Parses raw text streamed from `0xea` `0x22` (`ESA_SYSOPID_USER_EVENT_LOG`).
+/// Handles both live B810i firmware records (`<timestamp> : <code>:<message>`)
+/// and DroboSim / diagnostic log entries cleanly.
+public enum UserEventLogParser {
+    private static let recordPrefix: NSRegularExpression? = {
+        try? NSRegularExpression(pattern: #"^(.+?)\s+:\s*(\d+)\s*:\s*(.*)$"#)
+    }()
+
+    public static func parse(_ rawText: String) -> UserEventLog {
+        let cleaned = rawText
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\u{0004}", with: "")
+            .replacingOccurrences(of: "\0", with: "")
+        let lines = cleaned
+            .split(separator: "\n", omittingEmptySubsequences: true)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+
+        var generatedOn: String?
+        var software: String?
+        var declaredCount: Int?
+        var records: [UserEventRecord] = []
+
+        func grab(_ prefix: String, from line: String) -> String? {
+            guard line.lowercased().hasPrefix(prefix.lowercased()) else { return nil }
+            let rest = line.dropFirst(prefix.count)
+                .trimmingCharacters(in: CharacterSet(charactersIn: ":= \t"))
+            return rest.isEmpty ? nil : rest
+        }
+
+        for line in lines {
+            if let v = grab("Generated on", from: line) {
+                generatedOn = v
+                continue
+            }
+            if let v = grab("Software", from: line) {
+                software = v
+                continue
+            }
+            if let v = grab("NumRecords", from: line), let n = Int(v) {
+                declaredCount = n
+                continue
+            }
+
+            if let re = recordPrefix,
+               let m = re.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)),
+               let tsRange = Range(m.range(at: 1), in: line),
+               let codeRange = Range(m.range(at: 2), in: line),
+               let msgRange = Range(m.range(at: 3), in: line) {
+                let ts = String(line[tsRange]).trimmingCharacters(in: .whitespaces)
+                let code = Int(line[codeRange])
+                let msg = String(line[msgRange]).trimmingCharacters(in: .whitespaces)
+                records.append(UserEventRecord(
+                    id: records.count,
+                    timestamp: ts,
+                    code: code,
+                    message: msg,
+                    raw: line
+                ))
+            } else {
+                // Fallback for unlabeled or DroboSim lines
+                records.append(UserEventRecord(
+                    id: records.count,
+                    timestamp: "",
+                    code: nil,
+                    message: line,
+                    raw: line
+                ))
+            }
+        }
+
+        return UserEventLog(
+            generatedOn: generatedOn,
+            software: software,
+            declaredNumRecords: declaredCount,
+            totalBytes: rawText.utf8.count,
+            records: records
+        )
+    }
+}
+
 // MARK: - Complete Snapshot of a B810i Device
 
 public struct DroboSnapshot: Equatable, Sendable {
@@ -118,9 +243,37 @@ public actor DroboClient {
     /// 0x22 `userEventLog` sysop path. Enable for firmware generations that serve the page.
     public var fetchEventLogPage: Bool = false
 
+    /// Last valid `0x83 getLUNsInfoEx2` volume list, preserved across transient batch/timeout
+    /// failures so a temporary hiccup on a real B810i never hides existing LUNs in the UI.
+    private var cachedLUNInfoEx2: [ESALUNVolume]?
+    /// Last valid merged volume list (0x83 + 0x04), preserved if a poll experiences
+    /// transient errors on both 0x83 and 0x04.
+    private var cachedVolumes: [ESALUNVolume]?
+    /// Number of consecutive polls that completed with *no* transport or parse error yet
+    /// still produced an empty volume list. The cache is only discarded once this reaches
+    /// 2, so a single “empty but successful” poll (e.g. a device briefly returning a
+    /// zero-length LUN page while the iSCSI target restarts) cannot make the UI drop the
+    /// list, while a genuine delete-everything result is still honoured after ~2 cycles.
+    private var consecutiveEmptyVolumePolls = 0
+    /// Most recent `0x83` fetch or parse error message (surfaced to the activity log).
+    public private(set) var lastLUNInfoEx2Error: String?
+    /// Last fully-assembled snapshot. `pollSnapshot()` falls back to its fields
+    /// page-by-page when an individual mode page fails on live hardware, so one
+    /// hiccupping page (firmware, capacity, slots, …) can never abort the whole
+    /// poll and blank the LUN list / pool card / bays in the UI.
+    private var lastGoodSnapshot: DroboSnapshot?
+    /// Most recent core-page failure that was absorbed by the fallback above
+    /// (surfaced to the activity log by the store, like `lastLUNInfoEx2Error`).
+    public private(set) var lastPollPageError: String?
+
     public init(transport: any DroboTransport, fetchEventLogPage: Bool = false) {
         self.transport = transport
         self.fetchEventLogPage = fetchEventLogPage
+    }
+
+    public func configure(fetchEventLogPage: Bool, fetchSingleInitiatorOverlay: Bool) {
+        self.fetchEventLogPage = fetchEventLogPage
+        self.fetchSingleInitiatorOverlay = fetchSingleInitiatorOverlay
     }
 
     private func nextSequence() -> UInt8 {
@@ -129,49 +282,190 @@ public actor DroboClient {
     }
 
     public func pollSnapshot() async throws -> DroboSnapshot {
-        let protoRaw = try await modeSense(subPage: .protocolVersion, payloadSize: 0x06)
-        let proto = try ESAModePageCodec.parseProtocolVersion(protoRaw)
+        // Partial-success polling: every core page below is fetched/parsed
+        // independently. A failure falls back to the same field from the last
+        // good snapshot (or a sane B810i default on the very first poll) and is
+        // recorded in `lastPollPageError` instead of throwing. Previously each
+        // page used bare `try`, so a single ancillary page hiccup on live
+        // hardware aborted the entire snapshot — the store kept the previous
+        // snapshot on throw, but on first connect (nothing cached yet) the UI
+        // sat blank, LUN list included.
+        lastPollPageError = nil
 
-        let cfgRaw = try await modeSense(subPage: .configurationInfo, payloadSize: 0x1c)
-        let cfg = try ESAModePageCodec.parseConfigurationInfo(cfgRaw)
+        let proto: ESAProtocolVersionPage
+        do {
+            proto = try ESAModePageCodec.parseProtocolVersion(
+                try await modeSense(subPage: .protocolVersion, payloadSize: 0x06))
+        } catch {
+            lastPollPageError = "0x06 protocol version unavailable: \(error.localizedDescription)"
+            proto = lastGoodSnapshot?.protocolVersion ?? ESAProtocolVersionPage(major: 2, minor: 1)
+        }
 
-        let fwRaw = try await modeSense(subPage: .firmwareInfo, payloadSize: 0x13a)
-        let fw = try ESAModePageCodec.parseFirmwareInfo(fwRaw)
+        let cfg: ESAConfigurationPage
+        do {
+            cfg = try ESAModePageCodec.parseConfigurationInfo(
+                try await modeSense(subPage: .configurationInfo, payloadSize: 0x1c))
+        } catch {
+            lastPollPageError = "0x01 configuration unavailable: \(error.localizedDescription)"
+            cfg = lastGoodSnapshot?.configuration
+                ?? ESAConfigurationPage(maxSlotCount: 8, maxLUNCount: 0x0b, maxLUNSize: 0)
+        }
 
-        let sysRaw = try await modeSense(subPage: .systemSettings, payloadSize: 0x2a)
-        let sys = try ESAModePageCodec.parseSystemSettings(sysRaw)
+        let fw: ESAFirmwarePage
+        do {
+            fw = try ESAModePageCodec.parseFirmwareInfo(
+                try await modeSense(subPage: .firmwareInfo, payloadSize: 0x13a))
+        } catch {
+            lastPollPageError = "0x08 firmware info unavailable: \(error.localizedDescription)"
+            fw = lastGoodSnapshot?.firmware
+                ?? ESAFirmwarePage(major: 0, minor: 0, buildNumber: 0, releaseDate: "", architecture: "", versionString: "")
+        }
 
-        let statusRaw = try await modeSense(subPage: .statusInfo, payloadSize: 0x18)
-        let status = try ESAModePageCodec.parseStatusInfo(statusRaw)
+        let sys: ESASystemSettingsPage
+        do {
+            sys = try ESAModePageCodec.parseSystemSettings(
+                try await modeSense(subPage: .systemSettings, payloadSize: 0x2a))
+        } catch {
+            lastPollPageError = "0x05 system settings unavailable: \(error.localizedDescription)"
+            sys = lastGoodSnapshot?.settings
+                ?? ESASystemSettingsPage(deviceTimestamp: 0, gmtOffsetMinutes: 0, name: "Drobo")
+        }
 
-        let capRaw = try await modeSense(subPage: .capacityInfo, payloadSize: 0x48)
-        let cap = try ESAModePageCodec.parseCapacityInfo(capRaw)
+        let status: ESAStatusPage
+        do {
+            status = try ESAModePageCodec.parseStatusInfo(
+                try await modeSense(subPage: .statusInfo, payloadSize: 0x18))
+        } catch {
+            lastPollPageError = "0x09 status unavailable: \(error.localizedDescription)"
+            status = lastGoodSnapshot?.status ?? ESAStatusPage(statusFlags: [])
+        }
 
-        let optRaw = try await modeSense(subPage: .options, payloadSize: 0x0d)
-        let opt = try ESAModePageCodec.parseOptions(optRaw)
+        let cap: ESACapacityPage
+        do {
+            cap = try ESAModePageCodec.parseCapacityInfo(
+                try await modeSense(subPage: .capacityInfo, payloadSize: 0x48))
+        } catch {
+            lastPollPageError = "0x02 capacity unavailable: \(error.localizedDescription)"
+            // Preserve the last known pool numbers rather than zeroing the card.
+            cap = lastGoodSnapshot?.capacity
+                ?? ESACapacityPage(freeProtected: 0, usedProtected: 0, totalProtected: 0, totalUnprotected: 0)
+        }
 
-        let opt2Raw = try await modeSense(subPage: .options2, payloadSize: 0x200)
-        let opt2 = try ESAModePageCodec.parseOptions2(opt2Raw)
+        let opt: ESAOptionsPage
+        do {
+            opt = try ESAModePageCodec.parseOptions(
+                try await modeSense(subPage: .options, payloadSize: 0x0d))
+        } catch {
+            lastPollPageError = "0x30 options unavailable: \(error.localizedDescription)"
+            opt = lastGoodSnapshot?.options ?? ESAOptionsPage()
+        }
 
-        let slot2Alloc = UInt16(0x0c + Int(max(8, cfg.maxSlotCount)) * 0x6c)
-        let bays: [ESADriveBay]
+        let opt2: ESAOptions2Page
+        do {
+            opt2 = try ESAModePageCodec.parseOptions2(
+                try await modeSense(subPage: .options2, payloadSize: 0x200))
+        } catch {
+            lastPollPageError = "0x31 options2 unavailable: \(error.localizedDescription)"
+            opt2 = lastGoodSnapshot?.options2 ?? ESAOptions2Page()
+        }
+
+        // Bays: prefer the rich 0x35 page, fall back to 0x03, then to the last
+        // good bay list. Allocation lengths stay within the OEM maximum page
+        // sizes (`ESASlotInfo2::getMaximumModePageSize` = 0x51c,
+        // `ESASlotInfo::getMaximumModePageSize` = 0x360); the old 0x03 request
+        // of 0x365 exceeded the firmware maximum.
+        let slot2Alloc = UInt16(min(0x0c + Int(max(8, cfg.maxSlotCount)) * 0x6c, 0x51c))
+        // 0x03 page geometry: 5-byte header + count × 0x48-byte records.
+        let slot1Alloc = UInt16(min(5 + Int(max(8, cfg.maxSlotCount)) * 0x48, 0x360))
+        var bays: [ESADriveBay] = []
         if let slot2Raw = try? await modeSense(subPage: .slotInfo2, payloadSize: slot2Alloc),
            let parsed2 = try? ESAModePageCodec.parseSlotInfo2(slot2Raw),
            !parsed2.isEmpty {
             bays = parsed2
-        } else {
-            let slotRaw = try await modeSense(subPage: .slotInfo, payloadSize: 0x365)
-            bays = try ESAModePageCodec.parseSlotInfo(slotRaw)
+        }
+        if bays.isEmpty,
+           let slotRaw = try? await modeSense(subPage: .slotInfo, payloadSize: slot1Alloc),
+           let parsed1 = try? ESAModePageCodec.parseSlotInfo(slotRaw),
+           !parsed1.isEmpty {
+            bays = parsed1
+        }
+        // Defensive merge: if 0x35 reported bays but left every physical
+        // capacity at zero, backfill capacities from 0x03 (matched by slot)
+        // so the pool-by-drives makeup survives firmware variants that only
+        // populate capacities on one of the two pages.
+        if !bays.isEmpty, bays.allSatisfy({ $0.physicalCapacity == 0 }),
+           let slotRaw = try? await modeSense(subPage: .slotInfo, payloadSize: slot1Alloc),
+           let parsed1 = try? ESAModePageCodec.parseSlotInfo(slotRaw),
+           !parsed1.isEmpty {
+            bays = bays.map { bay in
+                guard let fb = parsed1.first(where: { $0.slotID == bay.slotID }),
+                      fb.effectiveCapacity > 0 else { return bay }
+                return ESADriveBay(
+                    slotID: bay.slotID,
+                    rawStatus: bay.rawStatus,
+                    errorCount: bay.errorCount,
+                    diskState: bay.diskState,
+                    diskKind: bay.diskKind,
+                    temperatureCelsius: bay.temperatureCelsius,
+                    lifeRemainingPercent: bay.lifeRemainingPercent,
+                    rotationalSpeedCode: bay.rotationalSpeedCode,
+                    manufacturer: bay.manufacturer,
+                    model: bay.model,
+                    firmwareRevision: bay.firmwareRevision,
+                    serialNumber: bay.serialNumber,
+                    physicalCapacity: fb.physicalCapacity,
+                    managedCapacity: fb.managedCapacity
+                )
+            }
+        }
+        if bays.isEmpty, let cachedBays = lastGoodSnapshot?.bays, !cachedBays.isEmpty {
+            // Both slot pages failed: keep showing the last known chassis.
+            if lastPollPageError == nil {
+                lastPollPageError = "0x35/0x03 slot info unavailable — showing last known bays"
+            }
+            bays = cachedBays
         }
 
         // Authoritative volume list: sysop 0x83 getLUNsInfoEx2, paged until the final batch.
         // (The 0x04 mode page below only carries capacity for protected-pool LUNs.)
-        let ex2Raw = try? await sysopDataInPaged(
-            opcode: 0x83, batchSize: ESAModePageCodec.lunInfoEx2BatchBytes)
-        let ex2Vols = ex2Raw.flatMap { try? ESAModePageCodec.parseLUNInfoEx2($0) }
+        // Keep a cached copy of the last good 0x83 volume list so a transient failure across
+        // the 8-batch exchange on live hardware never makes volumes disappear.
+        lastLUNInfoEx2Error = nil
+        var ex2Vols: [ESALUNVolume]?
+        do {
+            let ex2Raw = try await sysopDataInPaged(
+                opcode: 0x83, batchSize: ESAModePageCodec.lunInfoEx2BatchBytes)
+            do {
+                let parsed = try ESAModePageCodec.parseLUNInfoEx2(ex2Raw)
+                ex2Vols = parsed
+                if !parsed.isEmpty {
+                    cachedLUNInfoEx2 = parsed
+                }
+            } catch {
+                lastLUNInfoEx2Error = "0x83 getLUNsInfoEx2 parse failed: \(error.localizedDescription)"
+                ex2Vols = cachedLUNInfoEx2
+            }
+        } catch {
+            lastLUNInfoEx2Error = "0x83 getLUNsInfoEx2 fetch failed: \(error.localizedDescription)"
+            ex2Vols = cachedLUNInfoEx2
+        }
 
-        let lunRaw = try await modeSense(subPage: .lunInfo, payloadSize: 0x135)
-        var volumes = (try? ESAModePageCodec.parseLUNInfo(lunRaw)) ?? []
+        var lunInfoError: Error?
+        var volumes: [ESALUNVolume] = []
+        do {
+            let lunRaw = try await modeSense(subPage: .lunInfo, payloadSize: 0x135)
+            do {
+                volumes = try ESAModePageCodec.parseLUNInfo(lunRaw)
+            } catch {
+                // Record the parse failure too: with `try?` here a malformed/short 0x04 page
+                // would silently yield `volumes == []` *without* setting an error, defeating
+                // the cache guard below and letting one bad poll wipe the list.
+                lunInfoError = error
+            }
+        } catch {
+            lunInfoError = error
+        }
+
         if let ex2Vols, !ex2Vols.isEmpty {
             // Merge mode-page capacity into matching LUNs, add LUNs the mode page never exposes.
             for v in ex2Vols {
@@ -182,11 +476,43 @@ public actor DroboClient {
                     if volumes[idx].uniqueID == 0 { volumes[idx].uniqueID = v.uniqueID }
                     if volumes[idx].name.isEmpty { volumes[idx].name = v.name }
                     if volumes[idx].iSCSITargetName.isEmpty { volumes[idx].iSCSITargetName = v.iSCSITargetName }
+                    if volumes[idx].connectedInitiators.isEmpty { volumes[idx].connectedInitiators = v.connectedInitiators }
                 } else {
                     volumes.append(v)
                 }
             }
             volumes.sort { $0.lunID < $1.lunID }
+        }
+
+        // Guard against transient poll hiccups wiping out known volumes.
+        //
+        // The UI previously lost its iSCSI list a few seconds after connecting because a
+        // poll that returned no volumes “successfully” (see above) replaced the cache with
+        // an empty array. Rules now:
+        //   1. A non-empty result always refreshes the cache (and resets the empty counter).
+        //   2. An empty result with *any* transport/parse error falls back to the cache.
+        //   3. An empty result with no error at all is only trusted after it repeats on two
+        //      consecutive polls (≈20 s at the default interval); before that we keep
+        //      showing the cached list so a single hiccup is invisible to the user.
+        if !volumes.isEmpty {
+            cachedVolumes = volumes
+            consecutiveEmptyVolumePolls = 0
+        } else if lastLUNInfoEx2Error != nil || lunInfoError != nil {
+            // Transient failure: never let it clear the cache.
+            volumes = cachedVolumes ?? []
+            consecutiveEmptyVolumePolls = 0
+        } else if let cached = cachedVolumes, !cached.isEmpty {
+            consecutiveEmptyVolumePolls += 1
+            if consecutiveEmptyVolumePolls >= 2 {
+                // Two clean empty polls in a row: this is a real "no LUNs" state.
+                cachedVolumes = []
+                consecutiveEmptyVolumePolls = 0
+            } else {
+                volumes = cached
+            }
+        } else {
+            cachedVolumes = []
+            consecutiveEmptyVolumePolls = 0
         }
 
         // Overlay each LUN's host access mode from the 0x0b ESASetSingleInitiator page.
@@ -232,7 +558,9 @@ public actor DroboClient {
            !parsedSerial.isEmpty {
             serial = parsedSerial
         } else {
-            serial = "DRB810I000000"
+            // Prefer the serial from the last good poll over the placeholder so
+            // simulator detection / identity survives a transient VPD failure.
+            serial = lastGoodSnapshot?.serialNumber ?? "DRB810I000000"
         }
 
         let dim = (try? await getDimLevel()) ?? 7
@@ -253,7 +581,7 @@ public actor DroboClient {
             events = nil
         }
 
-        return DroboSnapshot(
+        let snapshot = DroboSnapshot(
             host: await transport.hostDescription,
             serialNumber: serial,
             settings: sys,
@@ -272,6 +600,10 @@ public actor DroboClient {
             systemPerformance: perf,
             eventLog: events
         )
+        // Remember this assembly as the fallback source for the next poll's
+        // per-page failures (see the partial-success comment at the top).
+        lastGoodSnapshot = snapshot
+        return snapshot
     }
 
     public func modeSense(subPage: ESASubPage, payloadSize: UInt16) async throws -> Data {
@@ -294,34 +626,81 @@ public actor DroboClient {
     /// Paged data-in sysop fetch (ESASCSISession::getLUNsInfoEx2 @ 0x1000a4b7c model):
     /// batch 0 starts at subParam 0; each subsequent batch starts at (last record's first
     /// byte) + 1; the batch header's [2] bit0 set means "final batch". Records are
-    /// variable-size: 0x11d fixed part + n*(0xe0 name block + 4 IP) trailing region, so
-    /// the pager walks each record with its real stride rather than assuming a constant one.
+    /// variable-size: 0x11d fixed part + n*(0xe0 name block [+ 4 IP when version >= 2]),
+    /// so the pager walks each record with its real stride rather than assuming a constant one.
     public func sysopDataInPaged(opcode: UInt8, batchSize: UInt16) async throws -> [Data] {
         var batches: [Data] = []
         var start: UInt8 = 0
-        while true {
+        for _ in 0..<64 {
             let raw = try await sysopDataIn(opcode: opcode, length: batchSize, subParam: start)
             batches.append(raw)
             let bytes = [UInt8](raw)
             guard bytes.count >= 3, bytes[2] & 1 == 0 else { break }   // bit0 set == final batch
+            let version = bytes[0]
             let count = Int(bytes[1])
-            var off = 3
-            var lastFirst: UInt8 = 0
-            for _ in 0..<count {
-                guard off + 0x11d <= bytes.count else {
-                    throw ESAError.truncatedData(expected: off + 0x11d, actual: bytes.count,
-                                                 context: "sysop batch record \(count)")
+            guard count > 0 else { break }
+
+            func walk(perInitiator: Int) -> (off: Int, lastFirst: UInt8)? {
+                var off = 3
+                var lastFirst: UInt8 = 0
+                for _ in 0..<count {
+                    guard off + 0x11d <= bytes.count else { return nil }
+                    let n = min(4, Int(bytes[off + 0x107]))
+                    lastFirst = bytes[off]
+                    off += 0x11d + n * perInitiator
                 }
-                let n = Int(bytes[off + 0x107])
-                lastFirst = bytes[off]
-                off += 0x11d + n * 0xe4
+                guard off <= bytes.count else { return nil }
+                return (off, lastFirst)
             }
-            guard off == bytes.count else {
-                throw ESAError.truncatedData(expected: off, actual: bytes.count, context: "sysop batch total")
+
+            let preferred = version >= 2 ? 0xe4 : 0xe0
+            let alt = version >= 2 ? 0xe0 : 0xe4
+            if let w = walk(perInitiator: preferred), w.off == bytes.count || version >= 2 {
+                start = w.lastFirst &+ 1
+            } else if let w = walk(perInitiator: alt), w.off == bytes.count {
+                start = w.lastFirst &+ 1
+            } else if let w = walk(perInitiator: preferred) {
+                start = w.lastFirst &+ 1
+            } else {
+                throw ESAError.truncatedData(expected: 3 + count * 0x11d, actual: bytes.count, context: "sysop batch total")
             }
-            start = lastFirst &+ 1
         }
         return batches
+    }
+
+    /// Streams the chassis User Event Log via `0xea` `0x22` (`ESA_SYSOPID_USER_EVENT_LOG`),
+    /// matching `ESASCSISession::getUserEventLog` (@ `0x1000a83bc`):
+    /// - Chunk 1 sends `flags = 0x20` (`b6 = 1`), `length = 0x8000`.
+    /// - Subsequent chunks send `flags = 0x00` until EOT (`0x04`), empty data, or a shorter chunk.
+    /// Read-only safe (`CDB[2] & 0x80 != 0`).
+    public func fetchUserEventLog() async throws -> String {
+        var combined = Data()
+        var firstChunk = true
+        var prevLen = 0
+        for _ in 0..<64 {
+            let cdb = ESACDB.systemOperation(
+                opcode: ESASysOp.userEventLog.rawValue,
+                sequence: nextSequence(),
+                length: 0x8000,
+                isDataIn: true,
+                flags: firstChunk ? 0x20 : 0x00
+            )
+            let chunk = try await transport.dataIn(cdb: cdb, expectedLength: 0x8000)
+            if chunk.isEmpty || chunk.first == 0x04 {
+                break
+            }
+            combined.append(chunk)
+            let len = chunk.count
+            // Stop immediately if a chunk is shorter than the previous chunk, or if
+            // the first chunk returned a small/non-block-aligned payload (entire log fit).
+            let isBlockAligned = (len == 0x1000 || len == 0x2000 || len == 0x4000 || len >= 0x7000)
+            if len < prevLen || (firstChunk && !isBlockAligned) {
+                break
+            }
+            prevLen = len
+            firstChunk = false
+        }
+        return String(decoding: combined, as: UTF8.self)
     }
 
     // MARK: Read-Only Safe Sysops
@@ -389,6 +768,97 @@ public actor DroboClient {
             isDataIn: false
         )
         try await transport.dataOut(cdb: cdb, payload: Data([0x00]), operationName: "Standby Drobo")
+    }
+
+    public func restartDrobo() async throws {
+        let cdb = ESACDB.systemOperation(
+            opcode: ESASysOp.restartESA.rawValue,
+            sequence: nextSequence(),
+            length: 1,
+            isDataIn: false
+        )
+        try await transport.dataOut(cdb: cdb, payload: Data([0x00]), operationName: "Restart Drobo")
+    }
+
+    public func formatAllVolumes() async throws {
+        let cdb = ESACDB.systemOperation(
+            opcode: ESASysOp.formatESA.rawValue,
+            sequence: nextSequence(),
+            length: 1,
+            isDataIn: false
+        )
+        try await transport.dataOut(cdb: cdb, payload: Data([0x00]), operationName: "Format Drobo Volumes")
+    }
+
+    public func setOptions(
+        yellowPercent: UInt8,
+        redPercent: UInt8,
+        realtimeDataCheck: Bool,
+        current: ESAOptionsPage
+    ) async throws {
+        let page = ESAModePageCodec.generateOptions(
+            yellowWhole: yellowPercent,
+            redWhole: redPercent,
+            realtimeDataCheck: realtimeDataCheck,
+            scrubType: current.backgroundScrubType,
+            scrubParam: current.backgroundScrubParam
+        )
+        let cdb = ESACDB.modeSelect10(subPage: ESASubPage.options.rawValue, payloadLength: UInt16(page.count))
+        try await transport.dataOut(cdb: cdb, payload: page, operationName: "Update Alert Thresholds")
+    }
+
+    public func setOptions2(
+        dualDiskRedundancy: Bool,
+        spinDownMinutes: UInt16,
+        current: ESAOptions2Page
+    ) async throws {
+        let mask: UInt64 = dualDiskRedundancy
+            ? (current.featureStatesMask | (1 << 56))
+            : (current.featureStatesMask & ~(1 << 56))
+        let page = ESAModePageCodec.generateOptions2(
+            featureStatesMask: mask,
+            spinDownDelayMinutes: spinDownMinutes,
+            port1IP: current.port1IPAddress,
+            port1Mask: current.port1SubnetMask,
+            port1Gateway: current.port1Gateway,
+            port1MTU: current.port1MTU,
+            port2IP: current.port2IPAddress,
+            port2Mask: current.port2SubnetMask,
+            port2Gateway: current.port2Gateway,
+            port2MTU: current.port2MTU
+        )
+        let cdb = ESACDB.modeSelect10(subPage: ESASubPage.options2.rawValue, payloadLength: UInt16(page.count))
+        try await transport.dataOut(cdb: cdb, payload: page, operationName: "Update Redundancy & Power")
+    }
+
+    public func setOptions2(_ updated: ESAOptions2Page) async throws {
+        let page = ESAModePageCodec.generateOptions2(
+            featureStatesMask: updated.featureStatesMask,
+            spinDownDelayMinutes: updated.spinDownDelayMinutes,
+            port1IP: updated.port1IPAddress,
+            port1Mask: updated.port1SubnetMask,
+            port1Gateway: updated.port1Gateway,
+            port1MTU: updated.port1MTU,
+            port2IP: updated.port2IPAddress,
+            port2Mask: updated.port2SubnetMask,
+            port2Gateway: updated.port2Gateway,
+            port2MTU: updated.port2MTU
+        )
+        let cdb = ESACDB.modeSelect10(subPage: ESASubPage.options2.rawValue, payloadLength: UInt16(page.count))
+        try await transport.dataOut(cdb: cdb, payload: page, operationName: "Update Network Configuration")
+    }
+
+    public func setSingleInitiator(lunID: UInt8, enforce: Bool) async throws {
+        let page = ESAModePageCodec.generateSetSingleInitiator(lunID: lunID, enforce: enforce)
+        let cdb = ESACDB.modeSelect10(subPage: ESASubPage.setSingleInitiator.rawValue, payloadLength: UInt16(page.count))
+        try await transport.dataOut(cdb: cdb, payload: page, operationName: enforce ? "Enforce Single Initiator" : "Allow Multi-Host")
+    }
+
+    public func resizeVolume(lunID: UInt8, newMaxCapacityBytes: UInt64) async throws {
+        let rec = ESAModePageCodec.generateLUNInfoRecord(lunID: lunID, maxCapacity: newMaxCapacityBytes, extra: 0)
+        let page = ESAModePageCodec.generateLUNInfoPage(records: [rec], subPage: ESASubPage.lunInfo.rawValue)
+        let cdb = ESACDB.modeSelect10(subPage: ESASubPage.lunInfo.rawValue, payloadLength: UInt16(page.count))
+        try await transport.dataOut(cdb: cdb, payload: page, operationName: "Resize Volume")
     }
 
     // MARK: - Volume (LUN) Management
@@ -519,8 +989,31 @@ public actor GortTCPTransport: DroboTransport {
     public let port: UInt16
     public private(set) var isReadOnlyLocked: Bool
     private var connection: NWConnection?
+    private var inFlight: Bool = false
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+
+    /// Serializes TCP send/receive transactions across actor suspension points so
+    /// concurrent tasks (e.g. background 10s poll + `0xea 0x22` user event log)
+    /// can never interleave GORTMGMT frames on the same socket.
+    private func withTransaction<T: Sendable>(_ body: () async throws -> T) async throws -> T {
+        while inFlight {
+            await withCheckedContinuation { cont in
+                waiters.append(cont)
+            }
+        }
+        inFlight = true
+        defer {
+            inFlight = false
+            if !waiters.isEmpty {
+                let next = waiters.removeFirst()
+                next.resume()
+            }
+        }
+        return try await body()
+    }
 
     public var hostDescription: String { "\(host):\(port)" }
+    public var isConnected: Bool { connection != nil }
 
     /// Defaults to `readOnlyLocked: true` so connecting to a real B810i cannot send
     /// MODE SELECT (0x55) or Data-Out 0xea sysops unless explicitly unlocked by the user.
@@ -548,55 +1041,59 @@ public actor GortTCPTransport: DroboTransport {
     }
 
     public func connect(timeout: TimeInterval) async throws {
-        guard let nwPort = NWEndpoint.Port(rawValue: port) else {
-            throw ESAError.networkError("Invalid TCP port \(port)")
-        }
-        let conn = NWConnection(host: NWEndpoint.Host(host), port: nwPort, using: .tcp)
-        self.connection = conn
-        let hostStr = host
-        let portStr = port
-        trace("connect: started NWConnection to \(hostStr):\(portStr)")
-
-        try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
-            let gate = OnceFlag()
-            let watchdog = DispatchWorkItem {
-                if gate.claim() {
-                    conn.cancel()
-                    cont.resume(throwing: ESAError.networkError("Connection to \(hostStr):\(portStr) timed out after \(Int(timeout))s"))
-                }
+        try await withTransaction {
+            guard let nwPort = NWEndpoint.Port(rawValue: port) else {
+                throw ESAError.networkError("Invalid TCP port \(port)")
             }
-            DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + timeout, execute: watchdog)
-            conn.stateUpdateHandler = { state in
-                gortTrace("state: \(state)")
-                // Non-terminal transitions (preparing/waiting) must NOT consume
-                // the once-flag — only terminal states resume the continuation.
-                switch state {
-                case .ready where gate.claim():
-                    watchdog.cancel()
-                    cont.resume()
-                case let .failed(err) where gate.claim():
-                    watchdog.cancel()
-                    cont.resume(throwing: ESAError.networkError(err.localizedDescription))
-                case .cancelled where gate.claim():
-                    watchdog.cancel()
-                    cont.resume(throwing: ESAError.networkError("Connection cancelled"))
-                default:
-                    break
-                }
-            }
-            conn.start(queue: .global(qos: .userInitiated))
-        }
-        trace("connect: NWConnection ready")
+            connection?.cancel()
+            connection = nil
+            let conn = NWConnection(host: NWEndpoint.Host(host), port: nwPort, using: .tcp)
+            self.connection = conn
+            let hostStr = host
+            let portStr = port
+            trace("connect: started NWConnection to \(hostStr):\(portStr)")
 
-        // Perform GORTMGMT Login handshake (ESAMgmtServer::Login @ 0x100080832):
-        let loginPacket = GortProtocol.makeLoginRequest(clientID: GortProtocol.makeClientID())
-        trace("connect: sending login (\(loginPacket.count) bytes) hex=\(loginPacket.map { String(format: "%02x", $0) }.joined())")
-        try await sendAll(loginPacket, on: conn)
-        trace("connect: login sent, waiting for 47-byte response header")
-        let respHeader = try await receiveExact(GortProtocol.headerSize, on: conn)
-        trace("connect: got response header hex=\(respHeader.map { String(format: "%02x", $0) }.joined())")
-        _ = try GortProtocol.parseLoginResponse(respHeader)
-        trace("connect: login response parsed OK")
+            try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
+                let gate = OnceFlag()
+                let watchdog = DispatchWorkItem {
+                    if gate.claim() {
+                        conn.cancel()
+                        cont.resume(throwing: ESAError.networkError("Connection to \(hostStr):\(portStr) timed out after \(Int(timeout))s"))
+                    }
+                }
+                DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + timeout, execute: watchdog)
+                conn.stateUpdateHandler = { state in
+                    gortTrace("state: \(state)")
+                    // Non-terminal transitions (preparing/waiting) must NOT consume
+                    // the once-flag — only terminal states resume the continuation.
+                    switch state {
+                    case .ready where gate.claim():
+                        watchdog.cancel()
+                        cont.resume()
+                    case let .failed(err) where gate.claim():
+                        watchdog.cancel()
+                        cont.resume(throwing: ESAError.networkError(err.localizedDescription))
+                    case .cancelled where gate.claim():
+                        watchdog.cancel()
+                        cont.resume(throwing: ESAError.networkError("Connection cancelled"))
+                    default:
+                        break
+                    }
+                }
+                conn.start(queue: .global(qos: .userInitiated))
+            }
+            trace("connect: NWConnection ready")
+
+            // Perform GORTMGMT Login handshake (ESAMgmtServer::Login @ 0x100080832):
+            let loginPacket = GortProtocol.makeLoginRequest(clientID: GortProtocol.makeClientID())
+            trace("connect: sending login (\(loginPacket.count) bytes) hex=\(loginPacket.map { String(format: "%02x", $0) }.joined())")
+            try await sendAll(loginPacket, on: conn)
+            trace("connect: login sent, waiting for 47-byte response header")
+            let respHeader = try await receiveExact(GortProtocol.headerSize, on: conn)
+            trace("connect: got response header hex=\(respHeader.map { String(format: "%02x", $0) }.joined())")
+            _ = try GortProtocol.parseLoginResponse(respHeader)
+            trace("connect: login response parsed OK")
+        }
     }
 
     public func disconnect() async {
@@ -610,52 +1107,80 @@ public actor GortTCPTransport: DroboTransport {
               op == 0x12 || op == 0x5a || (op == 0xea && cdb.count >= 3 && (cdb[2] & 0x80) != 0) else {
             throw ESAError.writeBlockedInReadOnlyMode(operation: String(format: "Non-DataIn CDB 0x%02x", cdb.first ?? 0))
         }
-        guard let conn = connection else {
-            throw ESAError.networkError("Not connected")
-        }
-        let req = GortProtocol.makeDataInRequest(cdb: cdb, expectedDataLength: expectedLength)
-        trace("dataIn: sending CDB hex=\(cdb.map { String(format: "%02x", $0) }.joined()) expectedLen=\(expectedLength)")
-        try await sendAll(req, on: conn)
-        trace("dataIn: request sent, waiting for response header")
-        let rawHdr = try await receiveExact(GortProtocol.headerSize, on: conn)
-        trace("dataIn: got response header status=\(rawHdr.count >= 11 ? String(format: "%02x", rawHdr[10]) : "?")")
-        let hdr = try GortProtocol.parseResponseHeader(rawHdr)
-        var sense: [UInt8] = []
-        if hdr.senseLength > 0 {
-            let senseData = try await receiveExact(Int(hdr.senseLength), on: conn)
-            sense = Array(senseData)
-        }
-        let payloadLen = hdr.dataLength
-        let payload = payloadLen > 0 ? try await receiveExact(payloadLen, on: conn) : Data()
+        return try await withTransaction {
+            guard let conn = connection else {
+                throw ESAError.networkError("Not connected")
+            }
+            let req = GortProtocol.makeDataInRequest(cdb: cdb, expectedDataLength: expectedLength)
+            trace("dataIn: sending CDB hex=\(cdb.map { String(format: "%02x", $0) }.joined()) expectedLen=\(expectedLength)")
+            do {
+                try await sendAll(req, on: conn)
+                trace("dataIn: request sent, waiting for response header")
+                let rawHdr = try await receiveExact(GortProtocol.headerSize, on: conn)
+                trace("dataIn: got response header status=\(rawHdr.count >= 11 ? String(format: "%02x", rawHdr[10]) : "?")")
+                let hdr = try GortProtocol.parseResponseHeader(rawHdr)
+                var sense: [UInt8] = []
+                if hdr.senseLength > 0 {
+                    let senseData = try await receiveExact(Int(hdr.senseLength), on: conn)
+                    sense = Array(senseData)
+                }
+                let payloadLen = hdr.dataLength
+                let payload = payloadLen > 0 ? try await receiveExact(payloadLen, on: conn) : Data()
 
-        guard hdr.status == 0 else {
-            throw ESAError.gortStatusError(status: hdr.status, sense: sense)
+                guard hdr.status == 0 else {
+                    throw ESAError.gortStatusError(status: hdr.status, sense: sense)
+                }
+                return payload
+            } catch let err as ESAError {
+                if case .networkError = err {
+                    connection?.cancel()
+                    connection = nil
+                }
+                throw err
+            } catch {
+                connection?.cancel()
+                connection = nil
+                throw error
+            }
         }
-        return payload
     }
 
     public func dataOut(cdb: [UInt8], payload: Data, operationName: String) async throws {
         if isReadOnlyLocked {
             throw ESAError.writeBlockedInReadOnlyMode(operation: operationName)
         }
-        guard let conn = connection else {
-            throw ESAError.networkError("Not connected")
-        }
-        let req = GortProtocol.makeDataOutRequest(cdb: cdb, payload: payload)
-        try await sendAll(req, on: conn)
+        try await withTransaction {
+            guard let conn = connection else {
+                throw ESAError.networkError("Not connected")
+            }
+            let req = GortProtocol.makeDataOutRequest(cdb: cdb, payload: payload)
+            do {
+                try await sendAll(req, on: conn)
 
-        let rawHdr = try await receiveExact(GortProtocol.headerSize, on: conn)
-        let hdr = try GortProtocol.parseResponseHeader(rawHdr)
-        var sense: [UInt8] = []
-        if hdr.senseLength > 0 {
-            let senseData = try await receiveExact(Int(hdr.senseLength), on: conn)
-            sense = Array(senseData)
-        }
-        if hdr.dataLength > 0 {
-            _ = try await receiveExact(hdr.dataLength, on: conn)
-        }
-        guard hdr.status == 0 else {
-            throw ESAError.gortStatusError(status: hdr.status, sense: sense)
+                let rawHdr = try await receiveExact(GortProtocol.headerSize, on: conn)
+                let hdr = try GortProtocol.parseResponseHeader(rawHdr)
+                var sense: [UInt8] = []
+                if hdr.senseLength > 0 {
+                    let senseData = try await receiveExact(Int(hdr.senseLength), on: conn)
+                    sense = Array(senseData)
+                }
+                if hdr.dataLength > 0 {
+                    _ = try await receiveExact(hdr.dataLength, on: conn)
+                }
+                guard hdr.status == 0 else {
+                    throw ESAError.gortStatusError(status: hdr.status, sense: sense)
+                }
+            } catch let err as ESAError {
+                if case .networkError = err {
+                    connection?.cancel()
+                    connection = nil
+                }
+                throw err
+            } catch {
+                connection?.cancel()
+                connection = nil
+                throw error
+            }
         }
     }
 
@@ -795,6 +1320,20 @@ public actor SimulatedB810iTransport: DroboTransport {
                 Wire.putBE16(&out, 0, id)
                 return Data(out)
             }
+            if sysOp == .userEventLog {
+                let firstChunk = cdb.count > 6 && (cdb[6] & 0x20) != 0
+                guard firstChunk else { return Data([0x04]) }
+                let sample = """
+                Generated on: 2026-12-12 20:00:00
+                Software: 3.5.19 [8.11408]
+                NumRecords: 4
+                2026-12-12 19:50:12 : 500 : LUN 0 (Media Vault) mounted on host
+                2026-12-12 19:52:40 : 610 : Capacity check complete — data is protected
+                2026-12-12 19:55:04 : 500 : LUN 1 (Archive & Backups) ready on 192.168.10.42:3260
+                2026-12-12 19:58:19 : 700 : Background data verification completed cleanly
+                """
+                return Data(sample.utf8)
+            }
             return Data(repeating: 0, count: Int(expectedLength))
 
         default:
@@ -808,9 +1347,17 @@ public actor SimulatedB810iTransport: DroboTransport {
         }
         guard let opcode = cdb.first else { return }
         if opcode == 0x55, cdb.count >= 4 {
-            if cdb[3] == ESASubPage.systemSettings.rawValue {
+            let sub = ESASubPage(rawValue: cdb[3])
+            switch sub {
+            case .systemSettings:
                 let parsed = try ESAModePageCodec.parseSystemSettings(payload)
                 deviceName = parsed.name
+            case .lunInfo, .lunInfo2:
+                handleLUNInfoWrite(payload)
+            case .setLUNName:
+                handleSetLUNName(payload)
+            default:
+                break
             }
         } else if opcode == 0xea, cdb.count >= 4 {
             switch ESASysOp(rawValue: cdb[3]) {
@@ -820,16 +1367,6 @@ public actor SimulatedB810iTransport: DroboTransport {
                 blinkCount += 1
             case .getNextUniqueLUNID:
                 break
-            default:
-                break
-            }
-        } else if opcode == 0x55, cdb.count >= 4 {
-            let sub = ESASubPage(rawValue: cdb[3])
-            switch sub {
-            case .lunInfo, .lunInfo2:
-                handleLUNInfoWrite(payload)
-            case .setLUNName:
-                handleSetLUNName(payload)
             default:
                 break
             }
@@ -993,6 +1530,9 @@ public actor SimulatedB810iTransport: DroboTransport {
                 b[off + 8] = sp.1.rawValue
                 b[off + 9] = sp.2
                 b[off + 10] = sp.1 == .ssd ? 98 : 100
+                // OEM rotational-speed codes (Dashboard multiplies by 200):
+                // HDD 36 = 7200 RPM, SSD 1 = non-rotating, empty bay 0 = unknown.
+                b[off + 11] = sp.5 > 0 ? (sp.1 == .ssd ? 1 : 36) : 0
                 let vm = Array(sp.3.utf8.prefix(0x2b))
                 b.replaceSubrange((off + 0x0c)..<(off + 0x0c + vm.count), with: vm)
                 let fw = Array("85.00A85".utf8)
@@ -1044,17 +1584,22 @@ public actor SimulatedB810iTransport: DroboTransport {
         case .networkInterfaces:
             var b = [UInt8](repeating: 0, count: 0x148)
             b[0] = 0x7a; b[1] = 0x32; Wire.putBE16(&b, 2, 0x144)
+            Wire.putBE32(&b, 4, 2)
             // Port 1 (Management + iSCSI)
-            Wire.putBE32(&b, 0x08 + 0x04, 0xC0A8_0A2A)
-            Wire.putBE32(&b, 0x08 + 0x08, 0xFFFF_FF00)
-            Wire.putBE32(&b, 0x08 + 0x0c, 0xC0A8_0A01)
-            Wire.putBE32(&b, 0x08 + 0x10, 9000)
+            Wire.putBE32(&b, 0x08 + 0x00, 3)
+            Wire.putBE32(&b, 0x08 + 0x04, 1)
+            Wire.putBE32(&b, 0x08 + 0x08, 0xC0A8_0A2A)
+            Wire.putBE32(&b, 0x08 + 0x0c, 0xFFFF_FF00)
+            Wire.putBE32(&b, 0x08 + 0x10, 0xC0A8_0A01)
+            Wire.putBE32(&b, 0x08 + 0x1c, 9000)
             let p1 = Array("Port 1 (iSCSI / Mgmt)".utf8)
             b.replaceSubrange((0x08 + 0x20)..<(0x08 + 0x20 + p1.count), with: p1)
             // Port 2 (iSCSI Multipath)
-            Wire.putBE32(&b, 0x58 + 0x04, 0xC0A8_0B2A)
-            Wire.putBE32(&b, 0x58 + 0x08, 0xFFFF_FF00)
-            Wire.putBE32(&b, 0x58 + 0x10, 9000)
+            Wire.putBE32(&b, 0x58 + 0x00, 3)
+            Wire.putBE32(&b, 0x58 + 0x04, 2)
+            Wire.putBE32(&b, 0x58 + 0x08, 0xC0A8_0B2A)
+            Wire.putBE32(&b, 0x58 + 0x0c, 0xFFFF_FF00)
+            Wire.putBE32(&b, 0x58 + 0x1c, 9000)
             let p2 = Array("Port 2 (iSCSI Data)".utf8)
             b.replaceSubrange((0x58 + 0x20)..<(0x58 + 0x20 + p2.count), with: p2)
             return b

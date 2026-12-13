@@ -37,6 +37,19 @@ public struct BayState: Equatable, Sendable, Codable {
     public var isSSD: Bool
     /// Remaining SSD endurance percentage (100 for HDDs).
     public var lifeRemainingPercent: UInt8
+    /// OEM rotational-speed code reported at 0x35 record +0x0b. The Dashboard
+    /// multiplies this code by 200 (`DDUtils::GetDriveRotationalSpeed`), so a
+    /// 7200 RPM drive reports 36 and SSDs report 1 (non-rotating). Optional so
+    /// state files written before this field existed still decode; `nil` means
+    /// "derive from `isSSD`" (see `effectiveRotationalSpeedCode`).
+    public var rotationalSpeedCode: UInt8?
+
+    /// The code actually emitted on the wire: the explicit override when set,
+    /// otherwise 36 (7200 RPM) for HDDs and 1 (non-rotating) for SSDs.
+    public var effectiveRotationalSpeedCode: UInt8 {
+        if let rotationalSpeedCode { return rotationalSpeedCode }
+        return isSSD ? 1 : 36
+    }
 
     public init(
         present: Bool = true,
@@ -48,7 +61,8 @@ public struct BayState: Equatable, Sendable, Codable {
         temperatureC: Int = 34,
         errorCount: UInt16 = 0,
         isSSD: Bool = false,
-        lifeRemainingPercent: UInt8 = 100
+        lifeRemainingPercent: UInt8 = 100,
+        rotationalSpeedCode: UInt8? = nil
     ) {
         self.present = present
         self.model = model
@@ -60,6 +74,7 @@ public struct BayState: Equatable, Sendable, Codable {
         self.errorCount = errorCount
         self.isSSD = isSSD
         self.lifeRemainingPercent = lifeRemainingPercent
+        self.rotationalSpeedCode = rotationalSpeedCode
     }
 }
 

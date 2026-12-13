@@ -78,6 +78,115 @@ struct LiveFirmwareConformanceTests {
         #expect(luns[0].maxCapacityBytes == 8_000_000_000_000)
     }
 
+    /// Builds a 0x35 ESASlotInfo2 page with the live geometry (0x0c header,
+    /// count @ [8], stride 0x6c @ [9]) and the live record-0 shape observed on
+    /// the B810i: status 0x03, life 100, rotational code 36.
+    private func makeLiveSlotInfo2Page() -> Data {
+        let tb: UInt64 = 1_000_000_000_000
+        // (status, kind, rpmCode, model, physCap, mgdCap)
+        let specs: [(UInt8, UInt8, UInt8, String, UInt64, UInt64)] = [
+            (0x03, 1, 36, "Seagate ST12000NE0008", 12 * tb, 12 * tb), // 7200 RPM HDD
+            (0x03, 1, 27, "WD Red WD120EFBX", 8 * tb, 8 * tb),          // 5400 RPM HDD
+            (0x03, 1, 36, "Seagate ST12000NE0008", 0, 12 * tb),         // phys zero, managed reported
+            (0x03, 2, 1, "Samsung SSD 870 EVO", 1 * tb, 1 * tb),        // SSD: non-rotating
+            (0x07, 0, 0, "", 0, 0)                                      // empty bay
+        ]
+        var page = [UInt8](repeating: 0, count: 0x0c + specs.count * 0x6c)
+        page[0] = 0x7a
+        page[1] = 0x35
+        Wire.putBE16(&page, 2, UInt16(page.count - 4))
+        page[8] = UInt8(specs.count)
+        page[9] = UInt8(0x6c)
+        for (idx, sp) in specs.enumerated() {
+            let off = 0x0c + idx * 0x6c
+            page[off + 0] = UInt8(idx)
+            page[off + 1] = sp.0
+            page[off + 8] = sp.1
+            page[off + 10] = sp.5 > 0 ? 100 : 0 // life remaining
+            page[off + 11] = sp.2               // rotational-speed code
+            let model = Array(sp.3.utf8.prefix(0x2b))
+            page.replaceSubrange((off + 0x0c)..<(off + 0x0c + model.count), with: model)
+            Wire.putBE64(&page, off + 0x5c, sp.4)
+            Wire.putBE64(&page, off + 0x64, sp.5 == 0 ? sp.4 : sp.5)
+        }
+        return Data(page)
+    }
+
+    @Test("Live 0x35 slot page: RPM codes map ×200 (36 → 7200 RPM), SSD non-rotating, empty unknown")
+    func liveSlotInfo2RPMMapping() throws {
+        let bays = try ESAModePageCodec.parseSlotInfo2(makeLiveSlotInfo2Page())
+        #expect(bays.count == 5)
+        // Regression: the UI previously rendered code × 100, showing the live
+        // 7200 RPM drives as 3600 RPM. OEM DDUtils::GetDriveRotationalSpeed
+        // multiplies by 200 (`imull $0xc8`).
+        #expect(bays[0].rotationalSpeedCode == 36)
+        #expect(bays[0].rotationalSpeedText == "7200 RPM")
+        #expect(bays[1].rotationalSpeedText == "5400 RPM")
+        #expect(bays[3].rotationalSpeedText == "Non-rotating")
+        #expect(bays[4].rotationalSpeedText == "Unknown")
+    }
+
+    @Test("Live 0x35 slot page: effectiveCapacity falls back to managed when physical is zero")
+    func liveSlotInfo2EffectiveCapacityFallback() throws {
+        let bays = try ESAModePageCodec.parseSlotInfo2(makeLiveSlotInfo2Page())
+        #expect(bays[0].effectiveCapacity == 12_000_000_000_000)
+        // Bay 2 reported physical 0 but managed 12 TB — pool math must use 12 TB.
+        #expect(bays[2].physicalCapacity == 0)
+        #expect(bays[2].effectiveCapacity == 12_000_000_000_000)
+        #expect(bays[4].effectiveCapacity == 0)
+    }
+
+    /// Builds a 0x03 ESASlotInfo page at the given record stride with three
+    /// distinguishable bays (distinct capacities/models catch stride drift).
+    private func makeSlotInfoPage(stride: Int) -> Data {
+        let tb: UInt64 = 1_000_000_000_000
+        let specs: [(UInt64, String, String)] = [
+            (12 * tb, "Seagate", "ST12000NE0008"),
+            (8 * tb, "WD", "WD120EFBX"),
+            (4 * tb, "DroboSim", "SIMDISK-4TB")
+        ]
+        var page = [UInt8](repeating: 0, count: 5 + specs.count * stride)
+        page[0] = 0x7a
+        page[1] = 0x03
+        Wire.putBE16(&page, 2, UInt16(page.count - 4))
+        page[4] = UInt8(specs.count)
+        for (idx, sp) in specs.enumerated() {
+            let off = 5 + idx * stride
+            page[off + 2] = UInt8(idx)
+            Wire.putBE64(&page, off + 3, sp.0)
+            Wire.putBE64(&page, off + 0x0b, sp.0)
+            page[off + 0x13] = 0x03
+            let vendor = Array(sp.1.utf8.prefix(0x20))
+            page.replaceSubrange((off + 0x14)..<(off + 0x14 + vendor.count), with: vendor)
+            let model = Array(sp.2.utf8.prefix(0x10))
+            page.replaceSubrange((off + 0x34)..<(off + 0x34 + model.count), with: model)
+        }
+        return Data(page)
+    }
+
+    @Test("Live 0x03 slot page: OEM 0x48 stride — bays after the first keep their own capacity/model")
+    func liveSlotInfoOEMStride() throws {
+        // Regression: walking at the old 0x44 stride drifted 4 bytes/record,
+        // corrupting every bay after bay 0 (wrong capacities → broken pool makeup).
+        let bays = try ESAModePageCodec.parseSlotInfo(makeSlotInfoPage(stride: 0x48))
+        #expect(bays.count == 3)
+        #expect(bays[0].physicalCapacity == 12_000_000_000_000)
+        #expect(bays[0].model == "ST12000NE0008")
+        #expect(bays[1].physicalCapacity == 8_000_000_000_000)
+        #expect(bays[1].model == "WD120EFBX")
+        #expect(bays[1].manufacturer == "WD")
+        #expect(bays[2].physicalCapacity == 4_000_000_000_000)
+        #expect(bays[2].model == "SIMDISK-4TB")
+    }
+
+    @Test("Legacy 0x44-stride 0x03 page (exact-fit) still decodes via fallback")
+    func legacySlotInfo44Fallback() throws {
+        let bays = try ESAModePageCodec.parseSlotInfo(makeSlotInfoPage(stride: 0x44))
+        #expect(bays.count == 3)
+        #expect(bays[1].physicalCapacity == 8_000_000_000_000)
+        #expect(bays[2].model == "SIMDISK-4TB")
+    }
+
     @Test("v1 LUN write path: CDB targets sub-page 0x04 and the page round-trips through the parser")
     func v1LUNWritePageShape() throws {
         // The CDB DroboClient.addVolume/deleteVolume emit for this firmware generation

@@ -24,8 +24,8 @@ struct DroboControlApp: App {
         if let i = args.firstIndex(of: "--png"),
            i + 3 < args.count {
             let name = args[i + 1]
-            let width = CGFloat(Double(args[i + 2]) ?? 800) ?? 800
-            let height = CGFloat(Double(args[i + 3]) ?? 600) ?? 600
+            let width = CGFloat(Double(args[i + 2]) ?? 800)
+            let height = CGFloat(Double(args[i + 3]) ?? 600)
             let scenario = (i + 4 < args.count)
                 ? (SimulatedB810iTransport.Scenario(rawValue: args[i + 4]) ?? .healthy)
                 : .healthy
@@ -73,9 +73,10 @@ struct DroboControlApp: App {
     ) async -> Data? {
         guard var snap = store.snapshot else { return nil }
 
-        // Populate the activity log the same way the live app does (one connection entry),
-        // so the Event & Safety Log preview is representative rather than empty.
+        // Populate the activity log and device event log (0xea 0x22) the same way the live
+        // app does, so the Overview and Event Log previews are representative rather than empty.
         await store.refreshNow()
+        await store.refreshUserEventLog()
         snap = store.snapshot ?? snap
 
         let content: AnyView
@@ -91,7 +92,7 @@ struct DroboControlApp: App {
         case .network:
             content = AnyView(NetworkAndSettingsView(snapshot: snap, store: store))
         case .activity:
-            content = AnyView(ActivityLogView(store: store))
+            content = AnyView(EventLogSectionView(store: store))
         }
 
         let scale: CGFloat = 2.0
