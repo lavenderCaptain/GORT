@@ -25,6 +25,7 @@ public enum GortResponse {
 
     /// GORTMGMT response opcodes (byte 8 of the 47-byte header).
     public enum Opcode: UInt8 {
+        case heartbeat = 0x08 // TCP 5003 periodic heartbeat
         case login = 0x80     // login + no-data / error responses
         case dataIn = 0x83    // CDB data-in responses (MODE SENSE, INQUIRY, …)
     }
@@ -37,6 +38,15 @@ public enum GortResponse {
         buf[8] = Opcode.login.rawValue
         buf[9] = 0x01
         buf[10] = status
+        return Data(buf)
+    }
+
+    /// Builds the 47-byte heartbeat frame (`HBConnection::SendResponse(8, 0, ...)`).
+    public static func heartbeat() -> Data {
+        var buf = [UInt8](repeating: 0, count: GortProtocol.headerSize)
+        buf.replaceSubrange(0..<8, with: GortProtocol.magic)
+        buf[8] = Opcode.heartbeat.rawValue
+        buf[9] = 0x01
         return Data(buf)
     }
 

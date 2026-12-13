@@ -48,25 +48,34 @@ public enum ESASubPage: UInt8, CaseIterable, Sendable {
     case kernelInterface   = 0x82
 }
 
+/// Vendor-specific 0xea system operation opcodes (CDB[3]).
+/// Grounded in DDService64d (`ESASCSISession::*` / `ESAMPDevice::*`) and VxWorks
+/// `processESAManagementCommand`.
 public enum ESASysOp: UInt8, Sendable {
-    case formatESA             = 0x02 // DESTRUCTIVE — never exposed without explicit unlock + double confirmation
-    case restartESA            = 0x03
-    case identifyESA           = 0x06 // Blink front-panel LEDs
-    case setCapacityLEDs       = 0x08
-    case setFlashOrDemoConfig  = 0x09
-    case runESACommand         = 0x0a
-    case setUsedCapacity       = 0x0b
-    case standbyESA            = 0x0d
-    case resizeLUNs            = 0x0f
-    case partitionFormatESA    = 0x10
-    case powerOffESA           = 0x17
-    case setDimLevel           = 0x18
-    case getNextUniqueLUNID    = 0x20
-    case getDimLevel           = 0x21
-    case userEventLog          = 0x22
-    case revertFirmware        = 0x80
-    case getLUNsInfoEx2        = 0x83
-    case getLunInitiatorExtra  = 0x84
+    case formatESA             = 0x02 // DESTRUCTIVE — wipes all LUNs in the disk pack
+    case restartESA            = 0x03 // Soft restart of the controller
+    case uploadDiagnostics     = 0x04 // Diagnostics catalog (cdb[9]=0xff) & per-file download
+    case identifyESA           = 0x06 // Blink front-panel LEDs to locate chassis
+    case lockedDiags           = 0x07 // Locked diagnostics dump (DO_ESA_LOCKEDDIAGS)
+    case setCapacityLEDs       = 0x08 // Override front-panel blue LED bar count
+    case setFlashOrDemoConfig  = 0x09 // Flash / demo mode configuration
+    case runESACommand         = 0x0a // Diagnostic / shell command passthrough
+    case setUsedCapacity       = 0x0b // Push OS-reported used bytes per LUN
+    case oldFormatFAT32        = 0x0c // Legacy FAT32 partition format (16-byte payload)
+    case standbyESA            = 0x0d // Graceful standby / spin-down
+    case formatStatusQuery     = 0x0e // Poll async format completion (0 = done, 0x10 = busy)
+    case resizeLUNs            = 0x0f // Resize thin-provisioned LUN capacity
+    case partitionFormatESA    = 0x10 // Partition + format + label LUN (0x220-byte payload)
+    case createLUN             = 0x12 // Provision new LUN: [be64 cap, lunID, 0, be16 uniqueID]
+    case deleteLUN             = 0x13 // De-provision LUN:  [be16 uniqueID, lunID, 0]
+    case powerOffESA           = 0x17 // Full controller power off
+    case setDimLevel           = 0x18 // Set front-panel LED brightness (1..10)
+    case getNextUniqueLUNID    = 0x20 // Allocate next monotonically increasing unique LUN ID
+    case getDimLevel           = 0x21 // Read front-panel LED brightness (BE16)
+    case userEventLog          = 0x22 // Stream user event log (cdb[6]&0x20 = first chunk, 0x04 = EOT)
+    case revertFirmware        = 0x80 // Revert to backup firmware bank
+    case getLUNsInfoEx2        = 0x83 // Paged extended LUN table + active iSCSI initiators
+    case getLunInitiatorExtra  = 0x84 // Extra initiator metadata per LUN
 }
 
 // MARK: - Decoded Domain Models
@@ -1177,7 +1186,18 @@ public enum ESAModePageCodec {
         }
     }
 
-    // MARK: 0x32 ESAModePageB1200NetworkInterfaces (parse @ 0x10009ff6a)
+    // MARK: 0x32 ESAModePageB1200NetworkInterfaces (parse @ 0x10009ff6a, getConfigForB1200 @ 0x1000873c8)
+    //
+    // Record layout (4 x 0x50 bytes starting at offset 0x08):
+    //   +0x00  BE32  featureSupported / flags
+    //   +0x04  BE32  featureStates / port index
+    //   +0x08  IPv4  address
+    //   +0x0c  IPv4  subnet mask
+    //   +0x10  IPv4  gateway
+    //   +0x14  IPv4  DNS1
+    //   +0x18  IPv4  DNS2
+    //   +0x1c  BE32  MTUSize (verified from ESAMPDevice::getConfigForB1200)
+    //   +0x20  char[0x20] MAC address / interface label
 
     public static func parseNetworkInterfaces(_ raw: Data) throws -> [ESANetworkInterfaceInfo] {
         let page = extractModePageSlice(raw)
@@ -1187,10 +1207,10 @@ public enum ESAModePageCodec {
             var out: [ESANetworkInterfaceInfo] = []
             for idx in 0..<4 {
                 let base = 0x08 + idx * 0x50
-                let ip = Wire.ipv4String(Wire.be32(b, base + 0x04))
-                let mask = Wire.ipv4String(Wire.be32(b, base + 0x08))
-                let gw = Wire.ipv4String(Wire.be32(b, base + 0x0c))
-                let mtu = Wire.be32(b, base + 0x10)
+                let ip = Wire.ipv4String(Wire.be32(b, base + 0x08))
+                let mask = Wire.ipv4String(Wire.be32(b, base + 0x0c))
+                let gw = Wire.ipv4String(Wire.be32(b, base + 0x10))
+                let mtu = Wire.be32(b, base + 0x1c)
                 let label = Wire.cString(b, base + 0x20, maxLength: 0x20)
                 out.append(ESANetworkInterfaceInfo(
                     id: idx,
@@ -1321,7 +1341,12 @@ public enum ESAModePageCodec {
                 guard b.count >= 3 else {
                     throw ESAError.truncatedData(expected: 3, actual: b.count, context: "LUNInfoEx2 batch")
                 }
+                let version = b[0]
                 let count = Int(b[1])
+                // Version >= 2 includes trailing 4-byte IP per initiator (0xe0 IQN + 4 IP = 0xe4);
+                // version < 2 omits the IP array (0xe0 per initiator).
+                let hasIPArray = version >= 2
+                let perInitiatorBytes = hasIPArray ? 0xe4 : 0xe0
                 // Walk records with their real (variable) stride to learn the true total length.
                 var strideEnd = 3
                 var strides: [(base: Int, blocks: Int)] = []
@@ -1332,11 +1357,11 @@ public enum ESAModePageCodec {
                             expected: strideEnd + 0x11d, actual: b.count, context: "LUNInfoEx2 batch"
                         )
                     }
-                    let blocks = Int(b[strideEnd + 0x107])
+                    let blocks = min(4, Int(b[strideEnd + 0x107]))
                     strides.append((strideEnd, blocks))
-                    strideEnd += 0x11d + blocks * 0xe4
+                    strideEnd += 0x11d + blocks * perInitiatorBytes
                 }
-                guard b.count == strideEnd else {
+                guard b.count >= strideEnd else {
                     throw ESAError.truncatedData(
                         expected: strideEnd, actual: b.count, context: "LUNInfoEx2 batch"
                     )
@@ -1350,13 +1375,17 @@ public enum ESAModePageCodec {
                     let uniqueID = Wire.be16(b, base + 3)
                     let iqn = Wire.cString(b, base + 5, maxLength: 0x7f)
                     // Connected initiators: one 0xe0-wide ASCII IQN block per initiator at
-                    // base+0x11d, then a packed array of 4-byte big-endian IP octets.
+                    // base+0x11d, then (when version >= 2) a packed array of 4-byte IP octets.
                     var initiators: [String] = []
                     let ipArray = base + 0x11d + blocks * 0xe0
                     for k in 0..<blocks {
                         let name = Wire.cString(b, base + 0x11d + k * 0xe0, maxLength: 0xdf)
-                        let ip = "\(b[ipArray + k * 4]).\(b[ipArray + k * 4 + 1]).\(b[ipArray + k * 4 + 2]).\(b[ipArray + k * 4 + 3])"
-                        initiators.append("\(name) @ \(ip)")
+                        if hasIPArray && ipArray + k * 4 + 3 < b.count {
+                            let ip = "\(b[ipArray + k * 4]).\(b[ipArray + k * 4 + 1]).\(b[ipArray + k * 4 + 2]).\(b[ipArray + k * 4 + 3])"
+                            initiators.append("\(name) @ \(ip)")
+                        } else {
+                            initiators.append(name)
+                        }
                     }
                     // Volume name: UTF-16LE run in the name window (offset varies per record;
                     // absent in unnamed batches). Scan for the first low-byte/zero high-byte pair.
@@ -1407,8 +1436,8 @@ public enum ESAModePageCodec {
             Wire.putBE16(&out, base + 3, rec.uniqueID)
             let iqnBytes = Array(rec.iqn.utf8.prefix(0x7f))
             out.replaceSubrange((base + 5)..<(base + 5 + iqnBytes.count), with: iqnBytes)
-            let nameBytes = Array(rec.name.utf16)
-            if !rec.name.isEmpty {
+            let nameBytes = Array(rec.name.utf16.prefix(0x68))
+            if !nameBytes.isEmpty {
                 for (j, unit) in nameBytes.enumerated() {
                     out[base + 0x35 + j * 2] = UInt8(unit & 0xFF)
                     out[base + 0x36 + j * 2] = UInt8(unit >> 8)

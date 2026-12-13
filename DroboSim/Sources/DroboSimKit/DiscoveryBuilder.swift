@@ -79,4 +79,18 @@ public enum DiscoveryBuilder {
         p[0x135] = 0x00
         return Data(p)
     }
+
+    /// Overwrite the IP fields of records 0/1 with the probing host's own
+    /// address before a discovery callback, so the daemon dials an address
+    /// it can reach (the configured state IPs may belong to another machine).
+    /// `ipValue` is the integer form of the address (e.g. 0xC0A80269 for
+    /// 192.168.2.105); the records hold dotted-order octets on the wire.
+    public static func overridePortalIPs(_ pkt: inout [UInt8], ipValue: UInt32) {
+        guard ipValue != 0 else { return }
+        let ip = [UInt8((ipValue >> 24) & 0xff), UInt8((ipValue >> 16) & 0xff),
+                  UInt8((ipValue >> 8) & 0xff), UInt8(ipValue & 0xff)]
+        for base in [0x11a, 0x120] {
+            pkt.replaceSubrange(base..<base + 4, with: ip)
+        }
+    }
 }

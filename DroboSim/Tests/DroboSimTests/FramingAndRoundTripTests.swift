@@ -31,6 +31,15 @@ struct FramingTests {
         #expect(r[10] == 0x00)
     }
 
+    @Test("Heartbeat frame: 47-byte GORTMGMT header, opcode 0x08, version 1")
+    func heartbeatBytes() {
+        let r = Array(GortResponse.heartbeat())
+        #expect(r.count == 47)
+        #expect(Array(r[0..<8]) == Array("GORTMGMT".utf8))
+        #expect(r[8] == 0x08)
+        #expect(r[9] == 0x01)
+    }
+
     @Test("CDB data response: opcode 0x83 (not 0x80), status @ [11], total @ 0x0f, no sense")
     func cdbResponseNoSense() {
         let data: [UInt8] = [0x7a, 0x04, 0x00, 0x99]
@@ -180,10 +189,10 @@ struct RoundTripTests {
         let hdr = GortProtocol.makeDataInRequest(cdb: cdb, expectedDataLength: 0x24)
         let resp = Array(engine.handleCdb(header: hdr, payload: Data()))
         let data = Array(resp[47...])
-        #expect(data[0] == 0x80)
-        #expect(data[1] == 0x00)
-        #expect(data[2] == 0x0f)
-        #expect(data[3] == 0x00)
+        #expect(data[0] == 0x00)
+        #expect(data[1] == 0x80)
+        #expect(data[2] == 0x00)
+        #expect(data[3] == 0x0f)
         #expect(data[4] == 0x44) // 'D'
         #expect(data.count == 0x13)
         // The client parser must recover the full serial from this exact page.

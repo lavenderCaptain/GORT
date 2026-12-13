@@ -82,6 +82,30 @@ struct DiscoveryTests {
         // tail
         #expect(Array(pkt[0x132...]) == [3, 3, 2, 0])
     }
+
+    @Test("Discovery callback override: records 0/1 hold the probe-source IP in dotted order")
+    func discoveryPortalIPOverride() {
+        var state = SimDeviceState()
+        state.localIPs = ["192.168.2.3", "192.168.2.4"]
+        var pkt = Array(DiscoveryBuilder.build(state: state))
+        // Regression: the first version of this shift chain treated an `s_addr`
+        // word as an integer IP value and emitted byte-reversed records
+        // (127.0.0.1 → "1.0.0.127"), steering the daemon's dial to a dead IP.
+        DiscoveryBuilder.overridePortalIPs(&pkt, ipValue: 0xC0A80269) // 192.168.2.105
+        #expect(Array(pkt[0x11a...0x11f]) == [0xc0, 0xa8, 0x02, 0x69, 0x13, 0x89]) // rec0 + port
+        #expect(Array(pkt[0x120...0x125]) == [0xc0, 0xa8, 0x02, 0x69, 0x13, 0x89]) // rec1 + port
+        #expect(Array(pkt[0x126...0x12b]) == [0, 0, 0, 0, 0x13, 0x89])             // rec2 untouched
+
+        var loop = Array(DiscoveryBuilder.build(state: state))
+        DiscoveryBuilder.overridePortalIPs(&loop, ipValue: 0x7F000001) // 127.0.0.1
+        #expect(Array(loop[0x11a...0x11f]) == [0x7f, 0, 0, 1, 0x13, 0x89])
+        #expect(Array(loop[0x120...0x125]) == [0x7f, 0, 0, 1, 0x13, 0x89])
+
+        // zero → no override
+        let before = Array(pkt[0x11a...0x125])
+        DiscoveryBuilder.overridePortalIPs(&pkt, ipValue: 0)
+        #expect(Array(pkt[0x11a...0x125]) == before)
+    }
 }
 
 /// A tiny transport over SimEngine that speaks the exact GORTMGMT wire protocol
@@ -161,6 +185,10 @@ struct AcceptanceTests {
             try t.modeSense(subPage: 0x08, payloadSize: 0x13a))
         #expect(fw.major == 2)
         #expect(fw.minor == 0)
+        #expect(fw.featureFlags == 0xf8ef_fdff)
+        #expect(fw.extraFeatures == 0x0000_098f)
+        #expect(fw.architecture.hasPrefix("ArmMarvell"))
+        #expect(fw.versionString == "2.0.1")
 
         let sys = try ESAModePageCodec.parseSystemSettings(
             try t.modeSense(subPage: 0x05, payloadSize: 0x2a))
@@ -178,8 +206,9 @@ struct AcceptanceTests {
         _ = try ESAModePageCodec.parseOptions(
             try t.modeSense(subPage: 0x30, payloadSize: 0x0d))
 
-        let opt2 = try ESAModePageCodec.parseOptions2(
-            try t.modeSense(subPage: 0x31, payloadSize: 0x200))
+        let opt2Raw = try t.modeSense(subPage: 0x31, payloadSize: 0x200)
+        #expect(opt2Raw.count == 0x200) // ESAOptions2::calculateModePageSize == 0x200
+        let opt2 = try ESAModePageCodec.parseOptions2(opt2Raw)
         #expect(opt2.port1IPAddress == "192.168.2.3")
         #expect(opt2.port2IPAddress == "192.168.2.4")
 
@@ -208,9 +237,12 @@ struct AcceptanceTests {
         #expect(ex2Vols[0].name == "Volume0")
         #expect(ex2Vols[0].iSCSITargetName == "iqn.2005-06.com.drobo:b810i.dra184801c00172.id0")
 
-        // network interfaces 0x32
-        let nets = try ESAModePageCodec.parseNetworkInterfaces(
-            try t.modeSense(subPage: 0x32, payloadSize: 0x148))
+        // network interfaces 0x32 (verify DDService64d offsets: count @ 4, flags @ +0, IP @ +8)
+        let netRaw = try t.modeSense(subPage: 0x32, payloadSize: 0x148)
+        #expect(Array(netRaw[4..<8]) == [0, 0, 0, 2]) // active count = 2
+        #expect(Array(netRaw[8..<12]) == [0, 0, 0, 3]) // rec0 flags = 3
+        #expect(Array(netRaw[0x10..<0x14]) == [192, 168, 2, 3]) // rec0 IP @ 0x08+0x08
+        let nets = try ESAModePageCodec.parseNetworkInterfaces(netRaw)
         #expect(nets[0].ipAddress == "192.168.2.3")
         #expect(nets[1].ipAddress == "192.168.2.4")
         #expect(nets[2].ipAddress == "0.0.0.0") // unused slot
@@ -267,5 +299,34 @@ struct AcceptanceTests {
             try t.modeSense(subPage: 0x04, payloadSize: 0x135))
         #expect(after.count == 1)
         #expect(after[0].lunID == 0)
+    }
+
+    @Test("Simulator preset: distinct serial, 4x 4TB drives + 4 empty, SimVol-Alpha/Beta")
+    func simulatorPresetDistinctIdentity() throws {
+        let state = SimDeviceState.simulatorPreset()
+        let engine = SimEngine(state: state)
+        let t = LoopbackTransport(engine: engine)
+        try t.login()
+
+        let sys = try ESAModePageCodec.parseSystemSettings(
+            try t.modeSense(subPage: 0x05, payloadSize: 0x2a))
+        #expect(sys.name == "DroboSim")
+
+        let slot2 = try ESAModePageCodec.parseSlotInfo2(
+            try t.modeSense(subPage: 0x35, payloadSize: 0x0c + 8 * 0x6c))
+        #expect(slot2.count == 8)
+        #expect(slot2[0].physicalCapacity == 4_000_000_000_000)
+        #expect(slot2[0].model == "SIMDISK-4TB")
+        #expect(slot2[4].physicalCapacity == 0)
+        #expect(slot2[4].rawStatus == 0x07)
+
+        let ex2 = try t.sysopDataIn(opcode: 0x83, length: ESAModePageCodec.lunInfoEx2BatchBytes)
+        let vols = try ESAModePageCodec.parseLUNInfoEx2([ex2])
+        #expect(vols.count == 2)
+        #expect(vols[0].name == "SimVol-Alpha")
+        #expect(vols[0].maxCapacityBytes == 2_000_000_000_000)
+        #expect(vols[1].name == "SimVol-Beta")
+        #expect(vols[1].maxCapacityBytes == 4_000_000_000_000)
+        #expect(vols[0].iSCSITargetName == "iqn.2005-06.com.drobo:b810i.drb810e01c00001.id0")
     }
 }
