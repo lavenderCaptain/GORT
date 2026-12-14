@@ -1128,18 +1128,55 @@ struct NetworkAndSettingsView: View {
     @State private var spinDownMinutes: UInt16 = 30
     @State private var menuHelperEnabled: Bool = false
     @State private var helperStatusText: String = ""
-    @State private var confirmStandby = false
+    @State private var confirmShutdown = false
     @State private var confirmRestart = false
     @State private var showNetworkEditor = false
 
-    private func syncFromSnapshot(_ snap: DroboSnapshot) {
-        editedName = snap.settings.name
-        brightness = Double(min(10, max(1, snap.ledDimLevel)))
-        yellowPct = min(98, max(50, Int(snap.options.yellowThresholdPercent)))
-        redPct = min(99, max(60, Int(snap.options.redThresholdPercent)))
-        realtimeCheck = snap.options.realtimeDataCheck
-        dualRedundancy = snap.options2.dualDiskRedundancy
-        spinDownMinutes = snap.options2.spinDownDelayMinutes
+    /// Last snapshot the controls were synced from. Without per-field
+    /// tracking, re-syncing on every poll would clobber in-progress edits;
+    /// never re-syncing (the old host/name-only triggers) froze the toggles
+    /// at whatever the first poll happened to contain — e.g. dual-disk and
+    /// brightness stuck at fallback defaults even after real values arrived.
+    @State private var lastSynced: DroboSnapshot?
+
+    private func clampedBrightness(_ level: UInt16) -> Double {
+        Double(min(10, max(1, Int(level))))
+    }
+
+    private func syncFromSnapshot(_ snap: DroboSnapshot, force: Bool = false) {
+        guard let last = lastSynced, !force else {
+            editedName = snap.settings.name
+            brightness = clampedBrightness(snap.ledDimLevel)
+            yellowPct = min(98, max(50, Int(snap.options.yellowThresholdPercent)))
+            redPct = min(99, max(60, Int(snap.options.redThresholdPercent)))
+            realtimeCheck = snap.options.realtimeDataCheck
+            dualRedundancy = snap.options2.dualDiskRedundancy
+            spinDownMinutes = snap.options2.spinDownDelayMinutes
+            lastSynced = snap
+            return
+        }
+        // Field-by-field: adopt the device value only where the user hasn't
+        // diverged from what we last synced.
+        if editedName == last.settings.name { editedName = snap.settings.name }
+        if Int(brightness) == Int(clampedBrightness(last.ledDimLevel)) {
+            brightness = clampedBrightness(snap.ledDimLevel)
+        }
+        if yellowPct == min(98, max(50, Int(last.options.yellowThresholdPercent))) {
+            yellowPct = min(98, max(50, Int(snap.options.yellowThresholdPercent)))
+        }
+        if redPct == min(99, max(60, Int(last.options.redThresholdPercent))) {
+            redPct = min(99, max(60, Int(snap.options.redThresholdPercent)))
+        }
+        if realtimeCheck == last.options.realtimeDataCheck {
+            realtimeCheck = snap.options.realtimeDataCheck
+        }
+        if dualRedundancy == last.options2.dualDiskRedundancy {
+            dualRedundancy = snap.options2.dualDiskRedundancy
+        }
+        if spinDownMinutes == last.options2.spinDownDelayMinutes {
+            spinDownMinutes = snap.options2.spinDownDelayMinutes
+        }
+        lastSynced = snap
     }
 
     var body: some View {
@@ -1151,15 +1188,25 @@ struct NetworkAndSettingsView: View {
 
                 // Network Interfaces (0x32 ESAModePageB1200NetworkInterfaces)
                 VStack(alignment: .leading, spacing: 14) {
-                    HStack {
-                        Label("Ethernet & iSCSI Portals (TCP 3260)", systemImage: "network")
-                            .font(.headline)
+                    HStack(alignment: .top) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Label("Ethernet & iSCSI Portals (TCP 3260)", systemImage: "network")
+                                .font(.headline)
+                            // Make editability obvious: values below are read-only
+                            // displays; the editor is where changes are made.
+                            Text(store.isReadOnlyLocked
+                                 ? "Port IP addresses, subnet masks, gateways, and MTUs are editable — unlock Safe Mode in the toolbar, then choose Edit Port Settings."
+                                 : "Port IP addresses, subnet masks, gateways, and MTUs are editable.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
                         Spacer()
                         Button {
                             showNetworkEditor = true
                         } label: {
-                            Label("Configure Ports…", systemImage: "slider.horizontal.3")
+                            Label("Edit Port Settings…", systemImage: "slider.horizontal.3")
                         }
+                        .buttonStyle(.borderedProminent)
                         .controlSize(.small)
                         .disabled(store.isReadOnlyLocked)
                         .help(store.isReadOnlyLocked ? "Unlock Safe Mode in the toolbar to modify network configuration" : "Edit Port 1 & Port 2 IPv4, Subnet, Gateway, and MTU (MODE SELECT 0x31)")
@@ -1328,7 +1375,7 @@ struct NetworkAndSettingsView: View {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("Power & Restart")
                                 .font(.subheadline.weight(.medium))
-                            Text("Eject all mounted iSCSI volumes in Finder before restarting or entering standby.")
+                            Text("Eject all mounted iSCSI volumes in Finder before restarting or shutting down.")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
@@ -1341,9 +1388,9 @@ struct NetworkAndSettingsView: View {
                         .disabled(store.isReadOnlyLocked)
 
                         Button(role: .destructive) {
-                            confirmStandby = true
+                            confirmShutdown = true
                         } label: {
-                            Label("Standby…", systemImage: "power")
+                            Label("Shutdown…", systemImage: "power")
                         }
                         .disabled(store.isReadOnlyLocked)
                     }
@@ -1375,16 +1422,15 @@ struct NetworkAndSettingsView: View {
             }
             .padding(22)
         }
-        .onAppear { syncFromSnapshot(snapshot) }
-        .onChange(of: snapshot.host) { _, _ in syncFromSnapshot(snapshot) }
-        .onChange(of: snapshot.settings.name) { _, _ in syncFromSnapshot(snapshot) }
-        .confirmationDialog("Put \(snapshot.settings.name) into Standby?", isPresented: $confirmStandby) {
-            Button("Put Into Standby", role: .destructive) {
-                Task { await store.putIntoStandby() }
+        .onAppear { syncFromSnapshot(snapshot, force: true) }
+        .onChange(of: snapshot) { _, newSnapshot in syncFromSnapshot(newSnapshot) }
+        .confirmationDialog("Shut down \(snapshot.settings.name)?", isPresented: $confirmShutdown) {
+            Button("Shut Down", role: .destructive) {
+                Task { await store.shutdownDrobo() }
             }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Make sure all mounted Drobo volumes are ejected on macOS first.")
+            Text("This powers off the Drobo controller. Make sure all mounted Drobo volumes are ejected on macOS first — data in still-mounted volumes may be lost.")
         }
         .confirmationDialog("Restart \(snapshot.settings.name)?", isPresented: $confirmRestart) {
             Button("Restart Drobo", role: .destructive) {

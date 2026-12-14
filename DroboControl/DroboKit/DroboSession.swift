@@ -823,6 +823,31 @@ public actor DroboClient {
         try await transport.dataOut(cdb: cdb, payload: Data([0x00]), operationName: "Standby Drobo")
     }
 
+    /// Power off the controller exclusively: sysop 0x17 (`ESA_SYSOPID_POWER_OFF_ESA`,
+    /// per `ESASCSISession::powerOffESA` @ 0x1000a7d70 in DDService64d).
+    public func powerOff() async throws {
+        let cdb = ESACDB.systemOperation(
+            opcode: ESASysOp.powerOffESA.rawValue,
+            sequence: nextSequence(),
+            length: 1,
+            isDataIn: false
+        )
+        try await transport.dataOut(cdb: cdb, payload: Data([0x00]), operationName: "Power Off Drobo")
+    }
+
+    /// Full OEM shutdown sequence for MP/B810i devices, mirroring
+    /// `ESAMPDevice::shutdownESA` (@ 0x10008c74c): power-off sysop 0x17, a
+    /// 500 ms pause, then standby sysop 0x0d. (OEM also unmounts volumes and
+    /// logs out iSCSI sessions host-side first; this client cannot do that —
+    /// the UI confirm dialog instructs the user to eject volumes first.)
+    /// This is what the OEM Dashboard's "Shutdown" command sends; sending
+    /// standby (0x0d) alone only spins the chassis down without power-off.
+    public func shutdown() async throws {
+        try await powerOff()
+        try? await Task.sleep(for: .milliseconds(500))
+        try await standby()
+    }
+
     public func restartDrobo() async throws {
         let cdb = ESACDB.systemOperation(
             opcode: ESASysOp.restartESA.rawValue,

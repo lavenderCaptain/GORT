@@ -341,6 +341,34 @@ struct DroboKitConformanceTests {
         }
     }
 
+    /// OEM B810i shutdown (`ESAMPDevice::shutdownESA` @ 0x10008c74c) is sysop
+    /// 0x17 (power off) followed by 0x0d (standby) — not standby alone.
+    @Test("DroboClient.shutdown sends power-off (0x17) then standby (0x0d)")
+    func clientShutdownSequence() async throws {
+        actor RecordingTransport: DroboTransport {
+            let backing = SimulatedB810iTransport(scenario: .healthy, readOnlyLocked: false)
+            var sentSysops: [UInt8] = []
+            var hostDescription: String { "recording-sim" }
+            var isReadOnlyLocked: Bool { false }
+            func setReadOnlyLocked(_ locked: Bool) {}
+            func connect() async throws {}
+            func disconnect() async {}
+            func dataIn(cdb: [UInt8], expectedLength: UInt32) async throws -> Data {
+                try await backing.dataIn(cdb: cdb, expectedLength: expectedLength)
+            }
+            func dataOut(cdb: [UInt8], payload: Data, operationName: String) async throws {
+                if cdb.first == 0xea, cdb.count > 3 { sentSysops.append(cdb[3]) }
+                try await backing.dataOut(cdb: cdb, payload: payload, operationName: operationName)
+            }
+            func sysops() -> [UInt8] { sentSysops }
+        }
+
+        let transport = RecordingTransport()
+        let client = DroboClient(transport: transport)
+        try await client.shutdown()
+        #expect(await transport.sysops() == [ESASysOp.powerOffESA.rawValue, ESASysOp.standbyESA.rawValue])
+    }
+
     /// A poll that completes *successfully* but reports zero LUNs must not immediately
     /// wipe the cached list (e.g. the target briefly returning a zero-length page while
     /// restarting). The empty result is only accepted once it repeats on consecutive polls,

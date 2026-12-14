@@ -930,11 +930,15 @@ public final class DroboMonitorStore {
         }
     }
 
-    public func putIntoStandby() async {
+    /// OEM "Shutdown" for B810i/MP devices: power-off sysop 0x17 followed by
+    /// standby sysop 0x0d (see DroboClient.shutdown). Named shutdownDrobo to
+    /// match the Dashboard's Shutdown command — standby alone is only half
+    /// the sequence.
+    public func shutdownDrobo() async {
         guard let client else { return }
         do {
-            try await client.standby()
-            log("Sent Standby command — ensure iSCSI volumes are unmounted first", severity: .warning)
+            try await client.shutdown()
+            log("Sent Shutdown command (power off + standby) — ensure iSCSI volumes were ejected first", severity: .warning)
             await refreshNow()
         } catch {
             lastError = error.localizedDescription
