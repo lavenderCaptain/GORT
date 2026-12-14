@@ -1671,24 +1671,27 @@ public actor SimulatedB810iTransport: DroboTransport {
             return b
 
         case .systemInfo:
-            // 0x33 ESASystemInfo (parse @ 0x10009c07e): three BE32 counters at 8/12/16.
+            // 0x33 ESASystemInfo (parse @ 0x10009c07e): uptime @+8, temperature
+            // @+0x0c (OEM <Temperature>), unexported counter @+0x10 (0 live).
             var b = [UInt8](repeating: 0, count: 0x18)
             b[0] = 0x7a; b[1] = 0x33; Wire.putBE16(&b, 2, 0x14)
             Wire.putBE32(&b, 8, 1_209_600)       // uptime: 14 days
-            Wire.putBE32(&b, 0x0c, 4_521_003)    // cumulative IO counter
-            Wire.putBE32(&b, 0x10, 3)            // relayout count since install
+            Wire.putBE32(&b, 0x0c, 36)           // temperature °C (illustrative)
+            Wire.putBE32(&b, 0x10, 0)            // unexported counter (0 on fw 2.0.1)
             return b
 
         case .systemPerformance:
-            // 0x34 ESASystemPerformance (parse @ 0x10009c182): count at [6..7],
-            // 16-byte metric blob at [8..23], BE32 extended value at 0x18.
+            // 0x34 ESASystemPerformance (parse @ 0x10009c182): four BE32 fields
+            // per OEM GetPerformance XML — iops @+8, readThroughput @+12,
+            // writeThroughput @+16, unexported @+20, tierIops (extended) @+24.
+            // Mock values are illustrative only; live idle reads all zero.
             var b = [UInt8](repeating: 0, count: 0x20)
             b[0] = 0x7a; b[1] = 0x34; Wire.putBE16(&b, 2, 0x18)
             Wire.putBE16(&b, 6, 2)
-            let bytesMoved: UInt64 = 58_000_000_000_000
-            Wire.putBE64(&b, 8, bytesMoved)
-            Wire.putBE64(&b, 0x10, 9_871_552)
-            Wire.putBE32(&b, 0x18, 42)
+            Wire.putBE32(&b, 8, 128)             // iops (illustrative)
+            Wire.putBE32(&b, 12, 4096)           // read throughput (illustrative)
+            Wire.putBE32(&b, 16, 2048)           // write throughput (illustrative)
+            Wire.putBE32(&b, 0x18, 0)            // tier iops
             return b
 
         case .eventLogOrSerial:

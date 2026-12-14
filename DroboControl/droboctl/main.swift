@@ -255,14 +255,12 @@ Task {
                 if let pg = try? ESAModePageCodec.parseSystemInfo(data) {
                     let up = pg.uptimeSeconds
                     return "uptimeSeconds = \(up) (\(up / 86400)d \((up % 86400) / 3600)h \((up % 3600) / 60)m \(up % 60)s)\n"
-                        + "  counter @+0x0c (undocumented) = \(pg.counter2)\n  counter @+0x10 (undocumented, 0 on fw 2.0.1) = \(pg.counter3)"
+                        + "  temperatureC = \(pg.temperatureCelsius)\n  counter3 (unexported by OEM, 0 on fw 2.0.1) = \(pg.counter3)"
                 }
             case 0x34:
                 if let pg = try? ESAModePageCodec.parseSystemPerformance(data) {
                     var out = "metricCount (BE16 @+6; live wire 02 00 reads 512) = \(pg.metricCount)"
-                    if let a = pg.leadingUInt64 { out += "\n  gaugeA BE64 @+8 (undocumented) = \(a)" }
-                    if let b = pg.trailingUInt64 { out += "\n  gaugeB BE64 @+16 (undocumented) = \(b)" }
-                    out += "\n  extendedValue = \(pg.extendedValue) (valid when metricCount > 1)"
+                    out += "\n  iops = \(pg.iops)\n  readThroughput = \(pg.readThroughput)\n  writeThroughput = \(pg.writeThroughput)\n  tierIops (= extendedValue, valid when metricCount > 1) = \(pg.tierIops)"
                     return out
                 }
             case 0x35:
@@ -439,14 +437,13 @@ Task {
             let up = info.uptimeSeconds
             print("\nSystem (0x33 ESASystemInfo):")
             print("  Uptime:     \(up / 86400)d \(up % 86400 / 3600)h \(up % 3600 / 60)m \(up % 60)s")
-            print("  counter @+0x0c (undocumented): \(info.counter2)")
-            print("  counter @+0x10 (undocumented): \(info.counter3)")
+            print("  Temperature: \(info.temperatureCelsius) °C")
+            print("  counter3 (unexported): \(info.counter3)")
         }
         if let perf = snap.systemPerformance {
             print("\nSystem (0x34 ESASystemPerformance):")
-            print("  metricCount: \(perf.metricCount)   extendedValue: \(perf.extendedValue)")
-            if let a = perf.leadingUInt64 { print("  gaugeA (BE64 @+8, undocumented): \(a)") }
-            if let b = perf.trailingUInt64 { print("  gaugeB (BE64 @+16, undocumented): \(b)") }
+            print("  metricCount: \(perf.metricCount)")
+            print("  IOPS: \(perf.iops)   Read throughput: \(perf.readThroughput)   Write throughput: \(perf.writeThroughput)   Tier IOPS: \(perf.tierIops)")
         }
         if let page = snap.eventLog {
             print("\nEvent Log (0x80 ESAEventMessages): \(page.entries.count) entr\(page.entries.count == 1 ? "y" : "ies") (messageIndex \(page.messageIndex))")

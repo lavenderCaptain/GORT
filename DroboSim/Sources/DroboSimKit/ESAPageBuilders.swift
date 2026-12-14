@@ -379,16 +379,16 @@ extension CdbDispatcher {
             uptime = s.uptimeBaseSeconds
         }
         Wire.putBE32(&p, 8, uptime)
-        Wire.putBE32(&p, 12, 35)    // counter2 (live value)
+        Wire.putBE32(&p, 12, 35)    // temperature °C (OEM <Temperature> node, live value)
         return p
     }
 
     // 0x34 ESASystemPerformance — byte-identical to the idle live capture on
     // both fw 2.0.1 units: 7a 34 | 00 18 | 1c 00 02 00 | 16-byte blob (all zero
     // except byte 20 = 0x23) | extended 0. Count bytes 02 00 read back as 512
-    // through the BE parser (matching DDService64d + live device); the two
-    // BE64 gauges are undocumented (see ESASystemPerformancePage) — do not
-    // invent IOPS/throughput values here.
+    // through the BE parser (matching DDService64d + live device). Named fields
+    // per OEM GetPerformance XML: iops/read/write/tierIops all read 0 at idle;
+    // byte 20 sits in the BE32 OEM never exports — kept to mirror the wire.
     static func buildSystemPerformance() -> [UInt8] {
         let total = 0x1c
         var p = [UInt8](repeating: 0, count: total)

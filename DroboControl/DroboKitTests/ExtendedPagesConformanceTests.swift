@@ -104,6 +104,7 @@ struct ExtendedPagesConformanceTests {
         let page = try ESAModePageCodec.parseSystemInfo(liveSysInfo_2_3)
         #expect(page.uptimeSeconds == 0x0001_031a)   // 66 330 s at capture time
         #expect(page.counter2 == 0x0000_0023)        // 35 — identical on both live units
+        #expect(page.temperatureCelsius == 35)       // OEM <Temperature> node (GetSysInfo XML)
         #expect(page.counter3 == 0)
     }
 
@@ -142,8 +143,14 @@ struct ExtendedPagesConformanceTests {
         let page = try ESAModePageCodec.parseSystemPerformance(liveSysPerfIdle)
         #expect(page.metricCount == 0x0200)                  // 512 — structural
         #expect(page.leadingUInt64 == 0)                     // idle: blob[8..15] all zero
-        #expect(page.trailingUInt64 == 0x0000_0000_2300_0000)  // 587 202 560
+        #expect(page.trailingUInt64 == 0x0000_0000_2300_0000)  // 587 202 560 (legacy BE64 view)
         #expect(page.extendedValue == 0)
+        // OEM GetPerformance XML fields — all zero at idle. (The 0x23 byte at
+        // wire +20 sits in the BE32 OEM never exports, hence trailing != 0.)
+        #expect(page.iops == 0)
+        #expect(page.readThroughput == 0)
+        #expect(page.writeThroughput == 0)
+        #expect(page.tierIops == 0)
         #expect(page.rawMetrics.count == 16)
     }
 
@@ -156,6 +163,11 @@ struct ExtendedPagesConformanceTests {
         #expect(page.leadingUInt64 == 0x0001_0203_0405_0607)
         #expect(page.trailingUInt64 == 0x0809_0a0b_0c0d_0e0f)
         #expect(page.extendedValue == 0x1234_5678)           // read because count = 2 > 1
+        // Named BE32 fields per OEM GetPerformance XML (blob BE32s in order):
+        #expect(page.iops == 0x0001_0203)                    // wire +8
+        #expect(page.readThroughput == 0x0405_0607)          // wire +12
+        #expect(page.writeThroughput == 0x0809_0a0b)         // wire +16
+        #expect(page.tierIops == 0x1234_5678)                // wire +24 (extended)
         #expect(page.rawMetrics.count == 16)
     }
 

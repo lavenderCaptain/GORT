@@ -641,14 +641,7 @@ struct SystemTelemetryCard: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Label("System Telemetry", systemImage: "gauge.with.dots.needle.67percent")
                         .font(.headline)
-                    // Honest labeling: DDService64d parses 0x33/0x34 but its
-                    // print() functions are empty stubs, and the OEM Dashboard
-                    // does not surface these pages — so fields whose meaning the
-                    // vendor never documented are shown as raw counters with
-                    // their wire offsets, not given invented names. (The OEM
-                    // Dashboard's IOPS/throughput readouts come from SSD-tiering
-                    // statistics, a different data source entirely.)
-                    Text("Firmware counters from pages 0x33/0x34. Only uptime has a documented meaning; the rest are shown raw with their offsets.")
+                    Text("Controller uptime, temperature, and live I/O performance reported by the firmware.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -656,25 +649,16 @@ struct SystemTelemetryCard: View {
                 HStack(alignment: .top, spacing: 28) {
                     if let info = snapshot.systemInfo {
                         VStack(alignment: .leading, spacing: 7) {
+                            // Field identities per DDService64d's diagnostics
+                            // formatter (ESADevice::GetSysInfo XML): wire +8 =
+                            // <UpTime>, wire +12 = <Temperature>. The third BE32
+                            // (wire +16) is never exported by OEM tooling and
+                            // reads 0 on fw 2.0.1 — intentionally not shown.
                             Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 7) {
                                 InspectorRow(key: "Uptime", value: uptimeString(info.uptimeSeconds), monospaced: true)
+                                InspectorRow(key: "Temperature", value: "\(info.temperatureCelsius) °C", monospaced: true)
                             }
-                            Text("Controller uptime since last boot (BE32 @ +8, seconds).")
-                                .font(.caption2)
-                                .foregroundStyle(.tertiary)
-
-                            Divider()
-
-                            // Raw firmware counters: identities undocumented in
-                            // any OEM tool. Observed live (fw 2.0.1): @+0x0c read
-                            // 35 on both units in Nov 2026, 38 on .3 a month
-                            // later (slowly changing, not boot count — uptime
-                            // above covers that); @+0x10 reads 0.
-                            Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 7) {
-                                InspectorRow(key: "Counter @ +0x0c", value: String(info.counter2), monospaced: true)
-                                InspectorRow(key: "Counter @ +0x10", value: String(info.counter3), monospaced: true)
-                            }
-                            Text("Raw 0x33 counters — meaning not documented by the vendor.")
+                            Text("Uptime is time since the controller last booted. Temperature is the controller's internal sensor reading.")
                                 .font(.caption2)
                                 .foregroundStyle(.tertiary)
                         }
@@ -683,21 +667,18 @@ struct SystemTelemetryCard: View {
 
                     if let perf = snapshot.systemPerformance {
                         VStack(alignment: .leading, spacing: 7) {
+                            // Field identities per DDService64d's diagnostics
+                            // formatter (ESADevice::GetPerformance XML):
+                            // <Iops>, <ReadThroughout>, <WriteThroughout>,
+                            // <TierIOps>. A fifth field in the page is never
+                            // exported by OEM tooling — intentionally not shown.
                             Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 7) {
-                                InspectorRow(key: "Metric count", value: String(perf.metricCount), monospaced: true)
-                                if let a = perf.leadingUInt64 {
-                                    InspectorRow(key: "Gauge A (BE64 @ +8)", value: String(a), monospaced: true)
-                                }
-                                if let b = perf.trailingUInt64 {
-                                    InspectorRow(key: "Gauge B (BE64 @ +16)", value: String(b), monospaced: true)
-                                }
-                                InspectorRow(key: "Extended value", value: String(perf.extendedValue), monospaced: true)
+                                InspectorRow(key: "IOPS", value: String(perf.iops), monospaced: true)
+                                InspectorRow(key: "Read throughput", value: String(perf.readThroughput), monospaced: true)
+                                InspectorRow(key: "Write throughput", value: String(perf.writeThroughput), monospaced: true)
+                                InspectorRow(key: "Tier IOPS", value: String(perf.tierIops), monospaced: true)
                             }
-                            // Live firmware writes count bytes 02 00, which the
-                            // OEM BE parser reads as 512; gauges sit near zero
-                            // while idle. Extended value is only populated when
-                            // count > 1 (DDService64d parse gate).
-                            Text("Live performance gauges (0x34) — near-zero at idle. Identities not documented; not IOPS/throughput (see note above).")
+                            Text("Live I/O rates reported by the firmware — near zero while idle. Tier IOPS counts SSD tier-cache operations.")
                                 .font(.caption2)
                                 .foregroundStyle(.tertiary)
                         }
