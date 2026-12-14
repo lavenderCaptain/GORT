@@ -623,8 +623,10 @@ public struct ESAOptions2Page: Equatable, Sendable {
     public let port2Gateway: String
     public let port2MTU: UInt16
 
+    /// Dual-disk redundancy is FeatureStates bit 0 (verified against the OEM
+    /// Dashboard's GeneralSettingsPresenter::GetUpdatedXml mask construction).
     public var dualDiskRedundancy: Bool {
-        (featureStatesMask & (1 << 56)) != 0
+        (featureStatesMask & 0x1) != 0
     }
 
     public init(

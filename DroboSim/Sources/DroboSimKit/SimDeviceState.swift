@@ -161,7 +161,9 @@ public struct SimDeviceState: Equatable, Sendable, Codable {
     public var infoFlags: UInt32 = 0x04
 
     // Options / Policy / Telemetry
-    public var dimmingLevel: UInt8 = 0x64     // 100% (or 1..10 when set by Dashboard)
+    /// Raw sysop-0x21 value. Real B810i firmware uses the OEM dim scale
+    /// (position 1–10 ↔ raw [1,2,5,7,9,11,15,25,40,59]); default 15 = position 7/10.
+    public var dimmingLevel: UInt8 = 15
     public var nightMode: Bool = false
     public var nextUniqueLUNID: UInt16 = 1
     public var yellowThresholdPercent: UInt8 = 0x19 // 25% free (or 85% used in newer UI)

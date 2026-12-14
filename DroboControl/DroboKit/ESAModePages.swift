@@ -619,8 +619,13 @@ public struct ESAOptions2Page: Equatable, Sendable {
     public let port2Gateway: String
     public let port2MTU: UInt16
 
+    /// Dual-disk redundancy is **bit 0** of the FeatureStates mask.
+    /// Verified against `GeneralSettingsPresenter::GetUpdatedXml` in the OEM
+    /// Dashboard, which ORs the DualRedundancy checkbox into the mask with
+    /// `orl $0x1` / `andl $-0x2` (SpinDown checkbox is bit 1, `orl $0x2`).
+    /// Live B810i firmware confirms: mask 0x17 with dual-disk enabled.
     public var dualDiskRedundancy: Bool {
-        (featureStatesMask & (1 << 56)) != 0
+        (featureStatesMask & 0x1) != 0
     }
 
     public init(
@@ -645,6 +650,38 @@ public struct ESAOptions2Page: Equatable, Sendable {
         self.port2SubnetMask = port2SubnetMask
         self.port2Gateway = port2Gateway
         self.port2MTU = port2MTU
+    }
+}
+
+/// OEM bezel-dimming scale. Sysop 0x21 (getDimLevel/setDimLevel) does NOT use
+/// a 1–10 value on B810i firmware: the Dashboard's `kDimmingInfo` table
+/// (static data in GeneralSettingsPresenter.cpp, verified by disassembly)
+/// maps its 10 tick positions to non-linear raw values:
+///
+///   position:  1  2  3  4  5  6  7  8  9  10
+///   raw:       1  2  5  7  9 11 15 25 40 59
+///
+/// A B810i with the bezel at position 7 reports raw 15, which is why a naive
+/// 1–10 clamp showed "10".
+public enum ESADimScale {
+    /// Raw sysop-0x21 values for slider positions 1…10 (index 0 = position 1).
+    public static let rawForPosition: [UInt16] = [1, 2, 5, 7, 9, 11, 15, 25, 40, 59]
+
+    /// Raw value to send to the device for a 1…10 slider position.
+    public static func raw(forPosition position: UInt16) -> UInt16 {
+        let i = min(rawForPosition.count - 1, max(0, Int(position) - 1))
+        return rawForPosition[i]
+    }
+
+    /// Slider position (1…10) nearest to an arbitrary raw device value.
+    public static func position(forRaw raw: UInt16) -> UInt16 {
+        var bestIndex = 0
+        var bestDelta = rawForPosition[0] > raw ? rawForPosition[0] - raw : raw - rawForPosition[0]
+        for (i, r) in rawForPosition.enumerated() where i > 0 {
+            let d = r > raw ? r - raw : raw - r
+            if d < bestDelta { bestDelta = d; bestIndex = i }
+        }
+        return UInt16(bestIndex + 1)
     }
 }
 

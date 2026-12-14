@@ -149,7 +149,8 @@ struct RoundTripTests {
         let resp = Array(engine.handleCdb(header: hdr, payload: Data()))
         let data = Array(resp[47...])
         #expect(data.count == 2)
-        #expect(Wire.be16(UnsafeBufferPointer(start: data, count: data.count), 0) == 100)
+        // Sim default is raw 15 (OEM dim scale: position 7/10 on a real B810i).
+        #expect(Wire.be16(UnsafeBufferPointer(start: data, count: data.count), 0) == 15)
     }
 
     @Test("MODE SELECT(10) sub-page 0x04 adds a volume, then LUN page shows it")

@@ -1139,8 +1139,10 @@ struct NetworkAndSettingsView: View {
     /// brightness stuck at fallback defaults even after real values arrived.
     @State private var lastSynced: DroboSnapshot?
 
+    /// Maps the raw sysop-0x21 value to the OEM 1…10 slider position
+    /// (firmware reports e.g. raw 15 for position 7 — see ESADimScale).
     private func clampedBrightness(_ level: UInt16) -> Double {
-        Double(min(10, max(1, Int(level))))
+        Double(ESADimScale.position(forRaw: level))
     }
 
     private func syncFromSnapshot(_ snap: DroboSnapshot, force: Bool = false) {

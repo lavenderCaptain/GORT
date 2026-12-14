@@ -439,7 +439,7 @@ Task {
             print("  Uptime:     \(up / 86400)d \(up % 86400 / 3600)h \(up % 3600 / 60)m \(up % 60)s")
             print("  Temperature: \(info.temperatureCelsius) °C")
             print("  counter3 (unexported): \(info.counter3)")
-            print("  LED brightness (raw): \(snap.ledDimLevel)")
+            print("  LED brightness: raw \(snap.ledDimLevel) → position \(snap.ledDimPosition)/10")
             print("  Dual-disk redundancy: \(snap.options2.dualDiskRedundancy) (feature mask: 0x\(String(format: "%016x", snap.options2.featureStatesMask)))")
         }
         if let perf = snap.systemPerformance {

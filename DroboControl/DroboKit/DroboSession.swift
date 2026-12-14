@@ -152,7 +152,10 @@ public struct DroboSnapshot: Equatable, Sendable {
     public var bays: [ESADriveBay]
     public var volumes: [ESALUNVolume]
     public var networkInterfaces: [ESANetworkInterfaceInfo]
-    public var ledDimLevel: UInt16 // 1 (dimmest) .. 10 (brightest)
+    /// Raw sysop 0x21 value reported by the device. NOT a 1–10 slider value:
+    /// B810i firmware uses the OEM dim scale (see `ESADimScale`), e.g. a
+    /// bezel at position 7 reports raw 15.
+    public var ledDimLevel: UInt16
     public var systemInfo: ESASystemInfoPage?
     public var systemPerformance: ESASystemPerformancePage?
     public var eventLog: ESAEventLogPage?
@@ -173,7 +176,7 @@ public struct DroboSnapshot: Equatable, Sendable {
         bays: [ESADriveBay],
         volumes: [ESALUNVolume],
         networkInterfaces: [ESANetworkInterfaceInfo],
-        ledDimLevel: UInt16 = 7,
+        ledDimLevel: UInt16 = 15, // raw scale; = position 7/10 on the OEM dim curve
         systemInfo: ESASystemInfoPage? = nil,
         systemPerformance: ESASystemPerformancePage? = nil,
         eventLog: ESAEventLogPage? = nil,
@@ -203,6 +206,12 @@ public struct DroboSnapshot: Equatable, Sendable {
     /// Number of blue front-panel capacity LEDs lit (0...10), matching DDService64d's 10-LED bar.
     public var litCapacityLEDCount: Int {
         Int((capacity.usedFraction * 10.0).rounded(.toNearestOrAwayFromZero))
+    }
+
+    /// Bezel brightness as a 1…10 slider position (see `ESADimScale`),
+    /// derived from the raw `ledDimLevel` reported by the device.
+    public var ledDimPosition: UInt16 {
+        ESADimScale.position(forRaw: ledDimLevel)
     }
 }
 
@@ -784,10 +793,14 @@ public actor DroboClient {
         try await transport.dataOut(cdb: cdb, payload: Data([0x00]), operationName: "Identify (Blink LEDs)")
     }
 
-    public func setDimLevel(_ level: UInt16) async throws {
-        let clamped = min(10, max(1, level))
+    /// Sets bezel brightness. `position` is a 1…10 slider value (the same
+    /// scale the OEM Dashboard slider uses); it is converted to the raw
+    /// sysop-0x21 value via `ESADimScale` — firmware does not accept the
+    /// 1–10 values directly (e.g. position 7 must send 15).
+    public func setDimLevel(_ position: UInt16) async throws {
+        let clamped = min(10, max(1, position))
         var payload = [UInt8](repeating: 0, count: 2)
-        Wire.putBE16(&payload, 0, clamped)
+        Wire.putBE16(&payload, 0, ESADimScale.raw(forPosition: clamped))
         let cdb = ESACDB.systemOperation(
             opcode: ESASysOp.setDimLevel.rawValue,
             sequence: nextSequence(),
@@ -890,9 +903,10 @@ public actor DroboClient {
         spinDownMinutes: UInt16,
         current: ESAOptions2Page
     ) async throws {
+        // Dual-disk redundancy is bit 0 of FeatureStates (see ESAOptions2Page.dualDiskRedundancy).
         let mask: UInt64 = dualDiskRedundancy
-            ? (current.featureStatesMask | (1 << 56))
-            : (current.featureStatesMask & ~(1 << 56))
+            ? (current.featureStatesMask | 0x1)
+            : (current.featureStatesMask & ~0x1)
         let page = ESAModePageCodec.generateOptions2(
             featureStatesMask: mask,
             spinDownDelayMinutes: spinDownMinutes,
@@ -1336,7 +1350,8 @@ public actor SimulatedB810iTransport: DroboTransport {
     public private(set) var isReadOnlyLocked: Bool
     public private(set) var scenario: Scenario
     public private(set) var deviceName: String = "Studio-B810i"
-    public private(set) var dimLevel: UInt16 = 7
+    /// Raw sysop-0x21 value (= position 7/10 on the OEM dim scale).
+    public private(set) var dimLevel: UInt16 = 15
     public private(set) var blinkCount: Int = 0
     public private(set) var nextLunID: UInt8 = 2
     public private(set) var nextUniqueID: UInt16 = 1003
@@ -1581,7 +1596,7 @@ public actor SimulatedB810iTransport: DroboTransport {
         case .options2:
             var b = [UInt8](repeating: 0, count: 0x200)
             b[0] = 0x7a; b[1] = 0x31; Wire.putBE16(&b, 2, 0x1fc)
-            Wire.putBE64(&b, 4, 1 << 56) // Dual disk redundancy enabled
+            Wire.putBE64(&b, 4, 0x1) // Dual disk redundancy enabled (FeatureStates bit 0)
             Wire.putBE16(&b, 0x0c, 0)    // Spindown disabled
             Wire.putBE32(&b, 0x0e, 0xC0A8_0A2A) // 192.168.10.42
             Wire.putBE32(&b, 0x12, 0xFFFF_FF00) // 255.255.255.0

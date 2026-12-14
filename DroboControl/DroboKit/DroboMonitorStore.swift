@@ -1221,7 +1221,8 @@ public extension DroboSnapshot {
             ),
             options: ESAOptionsPage(),
             options2: ESAOptions2Page(
-                featureStatesMask: 1 << 56,
+                // 0x17 = live-unit FeatureStates: dual-disk (bit 0) + spin-down (bit 1) on.
+                featureStatesMask: 0x17,
                 spinDownDelayMinutes: 0,
                 port1IPAddress: "192.168.10.42",
                 port1SubnetMask: "255.255.255.0",
@@ -1250,7 +1251,7 @@ public extension DroboSnapshot {
                 ESANetworkInterfaceInfo(id: 0, ipAddress: "192.168.10.42", subnetMask: "255.255.255.0", gateway: "192.168.10.1", mtu: 9000, macOrName: "Port 1 (iSCSI / Mgmt)"),
                 ESANetworkInterfaceInfo(id: 1, ipAddress: "192.168.11.42", subnetMask: "255.255.255.0", gateway: "0.0.0.0", mtu: 9000, macOrName: "Port 2 (iSCSI Multipath)")
             ],
-            ledDimLevel: 7
+            ledDimLevel: 15 // raw OEM scale = position 7/10 (live-unit value)
         )
     }
 }

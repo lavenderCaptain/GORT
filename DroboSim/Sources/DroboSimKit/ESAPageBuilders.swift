@@ -309,7 +309,7 @@ extension CdbDispatcher {
     static func buildOptions2(_ s: SimDeviceState) -> [UInt8] {
         let total = 0x200
         var p = pageHeader(subPage: 0x31, totalLength: total)
-        let mask: UInt64 = s.dualDiskRedundancy ? (1 << 56) : 0
+        let mask: UInt64 = s.dualDiskRedundancy ? 0x1 : 0  // FeatureStates bit 0
         Wire.appendBE64(&p, mask)            // feature mask
         Wire.appendBE16(&p, s.spinDownMinutes) // spin-down delay minutes
         appendIPv4Triple(&p, ips: s.localIPs, mask: s.subnetMask, gw: s.gateway, mtu: s.mtu)

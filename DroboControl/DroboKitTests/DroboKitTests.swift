@@ -89,6 +89,41 @@ struct DroboKitConformanceTests {
         #expect(parsedSys.name == "My-B810i")
     }
 
+    @Test("ESADimScale matches the OEM kDimmingInfo table (Dashboard GeneralSettingsPresenter)")
+    func dimScaleMatchesOEMTable() {
+        // Raw values decoded from the Dashboard's kDimmingInfo[10] static
+        // table: position i → raw. Verified against a live B810i whose bezel
+        // is at position 7 and reports raw 15.
+        let expectedRaw: [UInt16] = [1, 2, 5, 7, 9, 11, 15, 25, 40, 59]
+        for pos in 1...10 {
+            #expect(ESADimScale.raw(forPosition: UInt16(pos)) == expectedRaw[pos - 1])
+            #expect(ESADimScale.position(forRaw: expectedRaw[pos - 1]) == UInt16(pos))
+        }
+        // Live-unit vector: raw 15 must map to position 7.
+        #expect(ESADimScale.position(forRaw: 15) == 7)
+        // Out-of-table raw values snap to the nearest position, no crash.
+        #expect(ESADimScale.position(forRaw: 0) == 1)
+        #expect(ESADimScale.position(forRaw: 65535) == 10)
+        #expect(ESADimScale.position(forRaw: 12) == 6) // between 11 and 15 → 11
+    }
+
+    @Test("Options2: dual-disk is FeatureStates bit 0; mask round-trip preserves other bits")
+    func options2DualDiskBit0() throws {
+        // Live B810i feature mask 0x17 (dual-disk enabled) → bit 0 set.
+        let liveMask = ESAOptions2Page(featureStatesMask: 0x17)
+        #expect(liveMask.dualDiskRedundancy == true)
+        #expect(ESAOptions2Page(featureStatesMask: 0x16).dualDiskRedundancy == false)
+
+        // Toggling dual-disk must flip bit 0 only and preserve the rest.
+        var mask = liveMask.featureStatesMask
+        mask = mask | 0x1                          // enable
+        #expect(mask == 0x17)
+        mask = ESAOptions2Page(featureStatesMask: 0x16).featureStatesMask | 0x1
+        #expect(mask == 0x17)
+        mask = 0x17 & ~0x1                         // disable
+        #expect(mask == 0x16)
+    }
+
     @Test("Simulated B810i exercises full pollSnapshot pipeline & Read-Only Safe Mode gate")
     func simulatorPollAndReadOnlySafetyGate() async throws {
         let sim = SimulatedB810iTransport(scenario: .driveFailedCritical, readOnlyLocked: true)
@@ -103,17 +138,25 @@ struct DroboKitConformanceTests {
         #expect(snap.status.severity == .critical)
         #expect(snap.volumes.count == 2)
         #expect(snap.options2.port1MTU == 9000)
+        // FeatureStates bit 0 = dual-disk redundancy (sim sends mask 0x1).
+        #expect(snap.options2.dualDiskRedundancy == true)
+        // Sim's raw dim value 15 must surface as OEM position 7/10.
+        #expect(snap.ledDimLevel == 15)
+        #expect(snap.ledDimPosition == 7)
 
         // Any mutating command MUST be rejected while readOnlyLocked == true:
         await #expect(throws: ESAError.writeBlockedInReadOnlyMode(operation: "Set LED Brightness")) {
             try await client.setDimLevel(3)
         }
 
-        // Unlocking allows non-destructive settings writes:
+        // Unlocking allows non-destructive settings writes. setDimLevel takes
+        // the OEM 1–10 slider position and converts it to the raw wire value
+        // (position 3 → raw 5 per ESADimScale).
         await sim.setReadOnlyLocked(false)
         try await client.setDimLevel(3)
         let updated = try await client.pollSnapshot()
-        #expect(updated.ledDimLevel == 3)
+        #expect(updated.ledDimLevel == 5)
+        #expect(updated.ledDimPosition == 3)
         #expect(updated.networkInterfaces.first?.mtu == 9000)
 
         // 0xea 0x22 User Event Log fetch + parser round-trip
