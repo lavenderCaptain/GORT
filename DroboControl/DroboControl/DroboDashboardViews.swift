@@ -638,28 +638,68 @@ struct SystemTelemetryCard: View {
     var body: some View {
         if hasContent {
             VStack(alignment: .leading, spacing: 14) {
-                Label("System Telemetry", systemImage: "gauge.with.dots.needle.67percent")
-                    .font(.headline)
+                VStack(alignment: .leading, spacing: 3) {
+                    Label("System Telemetry", systemImage: "gauge.with.dots.needle.67percent")
+                        .font(.headline)
+                    // Honest labeling: DDService64d parses 0x33/0x34 but its
+                    // print() functions are empty stubs, and the OEM Dashboard
+                    // does not surface these pages — so fields whose meaning the
+                    // vendor never documented are shown as raw counters with
+                    // their wire offsets, not given invented names. (The OEM
+                    // Dashboard's IOPS/throughput readouts come from SSD-tiering
+                    // statistics, a different data source entirely.)
+                    Text("Firmware counters from pages 0x33/0x34. Only uptime has a documented meaning; the rest are shown raw with their offsets.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
 
                 HStack(alignment: .top, spacing: 28) {
                     if let info = snapshot.systemInfo {
-                        Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 7) {
-                            InspectorRow(key: "Uptime (0x33)", value: uptimeString(info.uptimeSeconds), monospaced: true)
-                            InspectorRow(key: "Counter 2", value: String(info.counter2), monospaced: true)
-                            InspectorRow(key: "Counter 3", value: String(info.counter3), monospaced: true)
+                        VStack(alignment: .leading, spacing: 7) {
+                            Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 7) {
+                                InspectorRow(key: "Uptime", value: uptimeString(info.uptimeSeconds), monospaced: true)
+                            }
+                            Text("Controller uptime since last boot (BE32 @ +8, seconds).")
+                                .font(.caption2)
+                                .foregroundStyle(.tertiary)
+
+                            Divider()
+
+                            // Raw firmware counters: identities undocumented in
+                            // any OEM tool. Observed live (fw 2.0.1): @+0x0c read
+                            // 35 on both units in Nov 2026, 38 on .3 a month
+                            // later (slowly changing, not boot count — uptime
+                            // above covers that); @+0x10 reads 0.
+                            Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 7) {
+                                InspectorRow(key: "Counter @ +0x0c", value: String(info.counter2), monospaced: true)
+                                InspectorRow(key: "Counter @ +0x10", value: String(info.counter3), monospaced: true)
+                            }
+                            Text("Raw 0x33 counters — meaning not documented by the vendor.")
+                                .font(.caption2)
+                                .foregroundStyle(.tertiary)
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                     }
 
                     if let perf = snapshot.systemPerformance {
-                        Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 7) {
-                            InspectorRow(key: "Metrics (0x34)", value: String(perf.metricCount), monospaced: true)
-                            if let a = perf.leadingUInt64 {
-                                InspectorRow(key: "Metric [0]", value: String(a), monospaced: true)
+                        VStack(alignment: .leading, spacing: 7) {
+                            Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 7) {
+                                InspectorRow(key: "Metric count", value: String(perf.metricCount), monospaced: true)
+                                if let a = perf.leadingUInt64 {
+                                    InspectorRow(key: "Gauge A (BE64 @ +8)", value: String(a), monospaced: true)
+                                }
+                                if let b = perf.trailingUInt64 {
+                                    InspectorRow(key: "Gauge B (BE64 @ +16)", value: String(b), monospaced: true)
+                                }
+                                InspectorRow(key: "Extended value", value: String(perf.extendedValue), monospaced: true)
                             }
-                            if let b = perf.trailingUInt64 {
-                                InspectorRow(key: "Metric [1]", value: String(b), monospaced: true)
-                            }
+                            // Live firmware writes count bytes 02 00, which the
+                            // OEM BE parser reads as 512; gauges sit near zero
+                            // while idle. Extended value is only populated when
+                            // count > 1 (DDService64d parse gate).
+                            Text("Live performance gauges (0x34) — near-zero at idle. Identities not documented; not IOPS/throughput (see note above).")
+                                .font(.caption2)
+                                .foregroundStyle(.tertiary)
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                     }

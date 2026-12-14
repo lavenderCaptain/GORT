@@ -367,15 +367,22 @@ public struct ESADriveBay: Identifiable, Equatable, Sendable {
 }
 
 /// 0x33 ESASystemInfo (parse @ 0x10009c07e): three BE32 counters at offsets 8/12/16.
-/// The firmware's `print()` is a stub in DDService64d, so field identities beyond
-/// "three 32-bit big-endian values" are pinned by live captures (see
-/// LiveFirmwareConformanceTests) rather than by the decompiled print path.
+/// DDService64d's `print()` for this page is an empty stub and the OEM Dashboard
+/// never surfaces the page, so only the uptime field has a confirmed identity;
+/// the other two are undocumented firmware counters pinned by live captures
+/// (see ExtendedPagesConformanceTests) and shown raw in the UI.
 public struct ESASystemInfoPage: Equatable, Sendable {
-    /// [8..11] BE32 — system uptime in seconds (B810i live capture).
+    /// [8..11] BE32 — controller uptime in seconds since last boot
+    /// (monotonic across captures on both live units; the only named field).
     public let uptimeSeconds: UInt32
-    /// [12..15] BE32 — second counter (identity pinned by live capture).
+    /// [12..15] BE32 — undocumented firmware counter. Observed: 35 on both
+    /// live units at capture (Nov 2026), 38 on 192.168.2.3 a month later —
+    /// identical across units and slowly changing, so not a per-boot or
+    /// per-device value like uptime. Identity unknown; do not relabel without
+    /// firmware-handler evidence (`HAManager::GetSystemInfo` in iscsiTgt fw).
     public let counter2: UInt32
-    /// [16..19] BE32 — third counter (identity pinned by live capture).
+    /// [16..19] BE32 — undocumented firmware counter; reads 0 on fw 2.0.1
+    /// on both live units across all captures.
     public let counter3: UInt32
 
     public init(uptimeSeconds: UInt32, counter2: UInt32, counter3: UInt32) {
@@ -394,12 +401,19 @@ public struct ESASystemInfoPage: Equatable, Sendable {
 ///   [0x18..0x1b] BE32 extended value (only meaningful when the count is > 1)
 ///
 /// The firmware's `generate()` is a stub (returns DRIError 3), so this page is
-/// device-served, read-only; the client only parses.
+/// device-served, read-only; the client only parses. DDService64d's `print()`
+/// is likewise a stub and the OEM Dashboard does not surface this page (its
+/// IOPS/throughput readouts come from SSD-tiering statistics, not 0x34), so
+/// the two BE64 payload words are undocumented live gauges — near-zero while
+/// idle on both live units. Do not label them IOPS/throughput without
+/// firmware-handler evidence (`HAManager::GetSysPerformance` in iscsiTgt fw).
 public struct ESASystemPerformancePage: Equatable, Sendable {
+    /// BE16 at [6..7]. Live firmware writes bytes 02 00, which the OEM BE
+    /// parser (and this codec) reads as 512; also gates `extendedValue`.
     public let metricCount: UInt16
-    /// The raw 16-byte metric payload at [8..23].
+    /// The raw 16-byte metric payload at [8..23] (two BE64 gauges, unlabeled).
     public let rawMetrics: [UInt8]
-    /// BE32 at [0x18..0x1b]; zero when `metricCount <= 1`.
+    /// BE32 at [0x18..0x1b]; populated only when `metricCount > 1`, else 0.
     public let extendedValue: UInt32
 
     public init(metricCount: UInt16, rawMetrics: [UInt8], extendedValue: UInt32) {
@@ -408,13 +422,15 @@ public struct ESASystemPerformancePage: Equatable, Sendable {
         self.extendedValue = extendedValue
     }
 
-    /// First 8 bytes of the metric blob as a BE64 — most Drobo counters lead with
-    /// a 64-bit value (e.g. total bytes transferred / IO count).
+    /// First 8 bytes of the metric blob as a BE64 ("gauge A" in the UI).
+    /// Identity undocumented — see the struct comment.
     public var leadingUInt64: UInt64? {
         rawMetrics.count >= 8 ? rawMetrics.prefix(8).reduce(UInt64(0)) { ($0 << 8) | UInt64($1) } : nil
     }
 
-    /// Second 8 bytes of the metric blob as a BE64.
+    /// Second 8 bytes of the metric blob as a BE64 ("gauge B" in the UI).
+    /// Identity undocumented — see the struct comment. Note the idle live
+    /// value is 0x0000000023000000 (byte 20 = 0x23), not zero.
     public var trailingUInt64: UInt64? {
         rawMetrics.count >= 16 ? rawMetrics.suffix(8).reduce(UInt64(0)) { ($0 << 8) | UInt64($1) } : nil
     }

@@ -270,7 +270,7 @@ struct AcceptanceTests {
         #expect(sysInfo.uptimeSeconds == 59_331)
         let perf = try ESAModePageCodec.parseSystemPerformance(
             try t.modeSense(subPage: 0x34, payloadSize: 0x1c))
-        #expect(perf.metricCount == 2)
+        #expect(perf.metricCount == 512) // live wire bytes 02 00, BE-read (matches device + DDService64d)
     }
 
     @Test("Volume lifecycle: MODE SELECT add → visible in 0x04 + 0x83 + capacity; delete → gone")

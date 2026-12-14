@@ -383,8 +383,12 @@ extension CdbDispatcher {
         return p
     }
 
-    // 0x34 ESASystemPerformance — 28-byte live capture:
-    // (LIVE) 7a 34 | 00 18 | 1c 00 02 00 | 00 00 00 7f 00 00 00 00 00 00 00 07 23 | 00 00 00 05
+    // 0x34 ESASystemPerformance — byte-identical to the idle live capture on
+    // both fw 2.0.1 units: 7a 34 | 00 18 | 1c 00 02 00 | 16-byte blob (all zero
+    // except byte 20 = 0x23) | extended 0. Count bytes 02 00 read back as 512
+    // through the BE parser (matching DDService64d + live device); the two
+    // BE64 gauges are undocumented (see ESASystemPerformancePage) — do not
+    // invent IOPS/throughput values here.
     static func buildSystemPerformance() -> [UInt8] {
         let total = 0x1c
         var p = [UInt8](repeating: 0, count: total)
@@ -392,10 +396,8 @@ extension CdbDispatcher {
         p[1] = 0x34
         Wire.putBE16(&p, 2, 0x18)
         p[4] = 0x1c
-        Wire.putBE16(&p, 6, 2)              // two BE64 metrics
-        Wire.putBE64(&p, 8, 0x7f)           // metric 1 (live value)
-        Wire.putBE64(&p, 16, 0x0723)        // metric 2 (live value)
-        Wire.putBE32(&p, 0x18, 0x05)        // extended (live value)
+        p[6] = 0x02                          // live wire bytes 02 00 (BE-read as 512)
+        p[20] = 0x23                         // idle-live blob byte (gauge B high word)
         return p
     }
 
