@@ -824,7 +824,10 @@ public enum CdbDispatcher {
             return CdbResult(data: [0x00, 0x00, 0x00, 0x00], sense: [])
 
         case ESASysOp.getLUNsInfoEx2.rawValue:
-            let p = buildLUNInfoEx2(state: state)
+            // Pager start travels in CDB[4] (the `sendSystemOperation` arg2 byte,
+            // @ 0x1000a38b8) — NOT in CDB[9], which OEM sets to a constant 1 here.
+            let start = cdb.count > 4 ? cdb[4] : 0
+            let p = buildLUNInfoEx2(state: state, start: start)
             return CdbResult(data: p, sense: [])
 
         case ESASysOp.getLunInitiatorExtra.rawValue:

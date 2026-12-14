@@ -155,10 +155,12 @@ final class LoopbackTransport {
         return try dataIn(cdb: cdb, expectedLength: UInt32(alloc))
     }
 
-    /// Mirrors DroboClient.sysopDataIn.
+    /// Mirrors DroboClient.sysopDataIn: the parameter byte travels at CDB[4]
+    /// (the sequence slot); for paged 0x83, CDB[9] carries the OEM constant 1.
     func sysopDataIn(opcode: UInt8, length: UInt16, subParam: UInt8 = 0) throws -> Data {
         let cdb = ESACDB.systemOperation(
-            opcode: opcode, sequence: 1, length: length, isDataIn: true, controlByte: subParam)
+            opcode: opcode, sequence: subParam, length: length, isDataIn: true,
+            controlByte: opcode == ESASysOp.getLUNsInfoEx2.rawValue ? 1 : 0)
         return try dataIn(cdb: cdb, expectedLength: UInt32(length))
     }
 }
@@ -334,5 +336,35 @@ struct AcceptanceTests {
         #expect(vols[1].name == "SimVol-Beta")
         #expect(vols[1].maxCapacityBytes == 4_000_000_000_000)
         #expect(vols[0].iSCSITargetName == "iqn.2005-06.com.drobo:b810i.drb810e01c00001.id0")
+    }
+
+    @Test("0x83 pagination: CDB[4] start slices the table in batches of 4, empty final past the end")
+    func lunInfoEx2Pagination() throws {
+        var state = SimDeviceState.simulatorPreset()
+        state.volumes = (0..<6).map {
+            VolumeState(lunID: UInt8($0), uniqueID: UInt16(2000 + $0), name: "Vol\($0)",
+                        maxCapacityBytes: UInt64($0 + 1) * 1_000_000_000_000)
+        }
+        let engine = SimEngine(state: state)
+        let t = LoopbackTransport(engine: engine)
+        try t.login()
+
+        // Batch 0 (start 0): first 4 records, more-flag bit0 clear.
+        let b0 = try t.sysopDataIn(opcode: 0x83, length: ESAModePageCodec.lunInfoEx2BatchBytes, subParam: 0)
+        #expect(b0[2] & 1 == 0)
+        let v0 = try ESAModePageCodec.parseLUNInfoEx2([b0])
+        #expect(v0.map(\.lunID) == [0, 1, 2, 3])
+
+        // Batch 1 (start = lastLUN + 1 = 4): remaining 2 records, final bit set.
+        let b1 = try t.sysopDataIn(opcode: 0x83, length: ESAModePageCodec.lunInfoEx2BatchBytes, subParam: 4)
+        #expect(b1[2] & 1 == 1)
+        let v1 = try ESAModePageCodec.parseLUNInfoEx2([b1])
+        #expect(v1.map(\.lunID) == [4, 5])
+
+        // Start past the last LUN: empty final batch (what live firmware returns
+        // when a client pages from an out-of-range start).
+        let b2 = try t.sysopDataIn(opcode: 0x83, length: ESAModePageCodec.lunInfoEx2BatchBytes, subParam: 99)
+        #expect(b2[2] & 1 == 1)
+        #expect(try ESAModePageCodec.parseLUNInfoEx2([b2]).isEmpty)
     }
 }

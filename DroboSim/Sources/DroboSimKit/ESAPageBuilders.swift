@@ -456,10 +456,19 @@ extension CdbDispatcher {
     // initiator IP array and `singleInitiator` bit (rec[0x108] & 4) when version >= 2.
     // Emitting version = 2 keeps DDService64d and DroboKit 100% aligned whenever
     // initiators are attached, and surfaces single-initiator state cleanly.
-    static func buildLUNInfoEx2(state: SimDeviceState) -> [UInt8] {
-        let hasInitiators = state.volumes.contains { !(state.activeInitiators[$0.lunID] ?? []).isEmpty }
+    static func buildLUNInfoEx2(state: SimDeviceState, start: UInt8 = 0) -> [UInt8] {
+        // OEM pager semantics (`ESASCSISession::getLUNsInfoEx2` @ 0x1000a4b7c):
+        // CDB[4] is the start LUN id; each response carries the next slice of
+        // the LUN table (records at/after `start`, ~4 per batch on live
+        // firmware) with header[2] bit0 clear until the final slice. A start
+        // past the last LUN yields an empty final batch — exactly what real
+        // firmware returns, and what exposed the client's old CDB[9] bug.
+        let eligible = state.volumes.filter { $0.lunID >= start }
+        let slice = Array(eligible.prefix(4))
+        let isFinal: UInt8 = eligible.count <= slice.count ? 1 : 0
+        let hasInitiators = slice.contains { !(state.activeInitiators[$0.lunID] ?? []).isEmpty }
         if !hasInitiators {
-            let records = state.volumes.map { v in
+            let records = slice.map { v in
                 (
                     lunID: v.lunID,
                     uniqueID: v.uniqueID,
@@ -468,11 +477,11 @@ extension CdbDispatcher {
                     maxBytes: v.maxCapacityBytes
                 )
             }
-            return Array(ESAModePageCodec.generateLUNInfoEx2Batch(records: records, version: 1, moreFlag: 1))
+            return Array(ESAModePageCodec.generateLUNInfoEx2Batch(records: records, version: 1, moreFlag: isFinal))
         }
-        // Version 2 header: [version=2, recordCount, moreFlag=1 (final batch)]
-        var out: [UInt8] = [2, UInt8(clamping: state.volumes.count), 1]
-        for v in state.volumes {
+        // Version 2 header: [version=2, recordCount, moreFlag (bit0 = final batch)]
+        var out: [UInt8] = [2, UInt8(clamping: slice.count), isFinal]
+        for v in slice {
             var rec = [UInt8](repeating: 0, count: 0x11d)
             rec[0] = v.lunID
             Wire.putBE16(&rec, 3, v.uniqueID)

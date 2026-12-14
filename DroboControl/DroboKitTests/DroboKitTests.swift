@@ -284,6 +284,57 @@ struct DroboKitConformanceTests {
         #expect(await client.lastPollPageError != nil)
     }
 
+    /// Regression for “the list shows for a few seconds, then all disappear leaving
+    /// just LUN 0”: the 0x83 pager start must travel in CDB[4] (per OEM
+    /// `sendSystemOperation` @ 0x1000a38b8), not CDB[9]. This client previously
+    /// put its ever-increasing sequence number in CDB[4], so poll 1 (sequence
+    /// 2,3,4…) accidentally enumerated the table while later polls paged from
+    /// beyond the last LUN and got an empty final batch — collapsing the merged
+    /// list to the 0x04-only LUN 0. The fake below mimics the firmware: it reads
+    /// the start from CDB[4] and serves batches of 2 over LUNs 0…,1,2.
+    @Test("Repeated polls keep the full LUN list (0x83 pager start in CDB[4])")
+    func clientRepeatedPollsKeepLUNList() async throws {
+        actor PagedEx2Transport: DroboTransport {
+            let backing = SimulatedB810iTransport(scenario: .healthy, readOnlyLocked: true)
+
+            var hostDescription: String { "paged-ex2-sim" }
+            var isReadOnlyLocked: Bool { true }
+            func setReadOnlyLocked(_ locked: Bool) {}
+            func connect() async throws {}
+            func disconnect() async {}
+
+            func dataIn(cdb: [UInt8], expectedLength: UInt32) async throws -> Data {
+                if cdb.first == 0xea, cdb.count > 9, cdb[3] == ESASysOp.getLUNsInfoEx2.rawValue {
+                    let start = cdb[4]
+                    let all: [(lunID: UInt8, uniqueID: UInt16, iqn: String, name: String, maxBytes: UInt64?)] = [
+                        (0, 1001, "iqn.2005-06.com.drobo:b810i.fake.id0", "Alpha", 2_000_000_000_000),
+                        (1, 1002, "iqn.2005-06.com.drobo:b810i.fake.id1", "Beta", 4_000_000_000_000),
+                        (2, 1003, "iqn.2005-06.com.drobo:b810i.fake.id2", "Gamma", 8_000_000_000_000)
+                    ]
+                    let eligible = all.filter { $0.lunID >= start }
+                    let slice = Array(eligible.prefix(2))
+                    let final: UInt8 = eligible.count <= slice.count ? 1 : 0
+                    // The pager start must ride in CDB[4] with the OEM constant 1 in CDB[9].
+                    #expect(cdb[9] == 1)
+                    return ESAModePageCodec.generateLUNInfoEx2Batch(
+                        records: slice, version: 1, moreFlag: final)
+                }
+                return try await backing.dataIn(cdb: cdb, expectedLength: expectedLength)
+            }
+
+            func dataOut(cdb: [UInt8], payload: Data, operationName: String) async throws {
+                throw ESAError.writeBlockedInReadOnlyMode(operation: operationName)
+            }
+        }
+
+        let client = DroboClient(transport: PagedEx2Transport())
+        for poll in 0..<3 {
+            let snap = try await client.pollSnapshot()
+            #expect(snap.volumes.map(\.lunID) == [0, 1, 2],
+                    "poll \(poll) lost LUNs: got \(snap.volumes.map(\.lunID))")
+        }
+    }
+
     /// A poll that completes *successfully* but reports zero LUNs must not immediately
     /// wipe the cached list (e.g. the target briefly returning a zero-length page while
     /// restarting). The empty result is only accepted once it repeats on consecutive polls,

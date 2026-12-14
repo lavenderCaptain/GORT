@@ -255,6 +255,10 @@ public actor DroboClient {
     /// zero-length LUN page while the iSCSI target restarts) cannot make the UI drop the
     /// list, while a genuine delete-everything result is still honoured after ~2 cycles.
     private var consecutiveEmptyVolumePolls = 0
+    /// Consecutive polls whose 0x83 enumeration *succeeded* but returned zero
+    /// volumes while a non-empty list was cached. The empty table is only
+    /// accepted (and the cache dropped) once this reaches 2.
+    private var consecutiveEmptyEx2Polls = 0
     /// Most recent `0x83` fetch or parse error message (surfaced to the activity log).
     public private(set) var lastLUNInfoEx2Error: String?
     /// Last fully-assembled snapshot. `pollSnapshot()` falls back to its fields
@@ -432,14 +436,39 @@ public actor DroboClient {
         // the 8-batch exchange on live hardware never makes volumes disappear.
         lastLUNInfoEx2Error = nil
         var ex2Vols: [ESALUNVolume]?
+        /// Set when this poll's empty 0x83 enumeration was *accepted* (second
+        /// consecutive clean empty). The volume-cache guard below then treats a
+        /// clean-empty merged result as genuine immediately, instead of stacking
+        /// a second two-poll grace period on top (which would need 4 polls ≈40 s
+        /// to honour a real delete-everything).
+        var acceptedEmptyEx2ThisPoll = false
         do {
             let ex2Raw = try await sysopDataInPaged(
                 opcode: 0x83, batchSize: ESAModePageCodec.lunInfoEx2BatchBytes)
             do {
                 let parsed = try ESAModePageCodec.parseLUNInfoEx2(ex2Raw)
-                ex2Vols = parsed
-                if !parsed.isEmpty {
-                    cachedLUNInfoEx2 = parsed
+                if parsed.isEmpty, let cached = cachedLUNInfoEx2, !cached.isEmpty {
+                    // A *successful but empty* 0x83 enumeration must not wipe the
+                    // list either: with ex2Vols empty the merge below is skipped,
+                    // the 0x04 page contributes just LUN 0, and the (non-empty)
+                    // result would poison the cache with [LUN 0]. Fall back to
+                    // the cache and only accept an empty table after it repeats
+                    // on two consecutive clean polls (mirrors the rule below).
+                    consecutiveEmptyEx2Polls += 1
+                    if consecutiveEmptyEx2Polls >= 2 {
+                        ex2Vols = parsed
+                        cachedLUNInfoEx2 = nil
+                        consecutiveEmptyEx2Polls = 0
+                        acceptedEmptyEx2ThisPoll = true
+                    } else {
+                        ex2Vols = cached
+                    }
+                } else {
+                    ex2Vols = parsed
+                    if !parsed.isEmpty {
+                        cachedLUNInfoEx2 = parsed
+                        consecutiveEmptyEx2Polls = 0
+                    }
                 }
             } catch {
                 lastLUNInfoEx2Error = "0x83 getLUNsInfoEx2 parse failed: \(error.localizedDescription)"
@@ -503,7 +532,7 @@ public actor DroboClient {
             consecutiveEmptyVolumePolls = 0
         } else if let cached = cachedVolumes, !cached.isEmpty {
             consecutiveEmptyVolumePolls += 1
-            if consecutiveEmptyVolumePolls >= 2 {
+            if consecutiveEmptyVolumePolls >= 2 || acceptedEmptyEx2ThisPoll {
                 // Two clean empty polls in a row: this is a real "no LUNs" state.
                 cachedVolumes = []
                 consecutiveEmptyVolumePolls = 0
@@ -615,24 +644,39 @@ public actor DroboClient {
 
     /// Raw data-in 0xea sysop capture (read-only; allowed by the safe-mode gate).
     /// Used to inspect vendor sysop payloads (e.g. 0x83 getLUNsInfoEx2) before writing decoders.
-    public func sysopDataIn(opcode: UInt8, length: UInt16, subParam: UInt8 = 0) async throws -> Data {
+    ///
+    /// CDB byte semantics (per `ESASystemOperationCDB` @ 0x1000c57d6): [3]=opcode,
+    /// [4]=the caller-supplied parameter byte, [6]=flags, [9]=trailing parameter.
+    /// For most sysops [4] carries the session sequence (auto-incremented in
+    /// DDService64d); for paged 0x83 it carries the pager start instead — see
+    /// `sysopDataInPaged`. `subParam` therefore lands at CDB[4], NOT CDB[9].
+    public func sysopDataIn(opcode: UInt8, length: UInt16, subParam: UInt8 = 0, byte9: UInt8 = 0) async throws -> Data {
         let cdb = ESACDB.systemOperation(
-            opcode: opcode, sequence: nextSequence(), length: length, isDataIn: true,
-            controlByte: subParam
+            opcode: opcode, sequence: subParam, length: length, isDataIn: true,
+            controlByte: byte9
         )
         return try await transport.dataIn(cdb: cdb, expectedLength: UInt32(length))
     }
 
     /// Paged data-in sysop fetch (ESASCSISession::getLUNsInfoEx2 @ 0x1000a4b7c model):
-    /// batch 0 starts at subParam 0; each subsequent batch starts at (last record's first
-    /// byte) + 1; the batch header's [2] bit0 set means "final batch". Records are
+    /// batch 0 starts at pager-start 0; each subsequent batch starts at (last record's
+    /// first byte) + 1; the batch header's [2] bit0 set means "final batch". Records are
     /// variable-size: 0x11d fixed part + n*(0xe0 name block [+ 4 IP when version >= 2]),
     /// so the pager walks each record with its real stride rather than assuming a constant one.
+    ///
+    /// Wire layout (verified in the 6-arg `sendSystemOperation` overload
+    /// @ 0x1000a38b8 that getLUNsInfoEx2 calls): the pager start goes in CDB[4]
+    /// (the byte most sysops use for their sequence number) and a constant 1 in
+    /// CDB[9]. Putting an ever-increasing sequence in CDB[4] instead — as this
+    /// client previously did — makes the firmware page from that sequence value:
+    /// poll 1 (sequence 2,3,4…) accidentally enumerates the whole table, but by
+    /// poll 2 the sequence exceeds the maximum LUN id, the firmware returns an
+    /// empty final batch, and the volume list collapses to the 0x04-only LUN 0.
     public func sysopDataInPaged(opcode: UInt8, batchSize: UInt16) async throws -> [Data] {
         var batches: [Data] = []
         var start: UInt8 = 0
         for _ in 0..<64 {
-            let raw = try await sysopDataIn(opcode: opcode, length: batchSize, subParam: start)
+            let raw = try await sysopDataIn(opcode: opcode, length: batchSize, subParam: start, byte9: 1)
             batches.append(raw)
             let bytes = [UInt8](raw)
             guard bytes.count >= 3, bytes[2] & 1 == 0 else { break }   // bit0 set == final batch
@@ -990,23 +1034,34 @@ public actor GortTCPTransport: DroboTransport {
     public private(set) var isReadOnlyLocked: Bool
     private var connection: NWConnection?
     private var inFlight: Bool = false
-    private var waiters: [CheckedContinuation<Void, Never>] = []
+    private var waiters: [CheckedContinuation<Bool, Never>] = []
 
     /// Serializes TCP send/receive transactions across actor suspension points so
     /// concurrent tasks (e.g. background 10s poll + `0xea 0x22` user event log)
     /// can never interleave GORTMGMT frames on the same socket.
+    ///
+    /// Ownership is *transferred* to the next waiter on release: `inFlight`
+    /// stays true while the resumed waiter is still waking up. (The previous
+    /// clear-then-resume version let a brand-new caller barge in during that
+    /// window — it saw `inFlight == false` and ran its body concurrently with
+    /// the resumed waiter, interleaving frames on the wire.)
     private func withTransaction<T: Sendable>(_ body: () async throws -> T) async throws -> T {
-        while inFlight {
-            await withCheckedContinuation { cont in
+        if inFlight {
+            // Suspend until the current holder hands ownership directly to us;
+            // `inFlight` remains true throughout, so no other caller can barge in.
+            await withCheckedContinuation { (cont: CheckedContinuation<Bool, Never>) in
                 waiters.append(cont)
             }
+        } else {
+            inFlight = true
         }
-        inFlight = true
         defer {
-            inFlight = false
             if !waiters.isEmpty {
+                // Hand ownership to the oldest waiter without clearing inFlight.
                 let next = waiters.removeFirst()
-                next.resume()
+                next.resume(returning: true)
+            } else {
+                inFlight = false
             }
         }
         return try await body()
@@ -1296,10 +1351,12 @@ public actor SimulatedB810iTransport: DroboTransport {
         case 0xea: // SYSTEM OPERATION
             let sysOp = ESASysOp(rawValue: cdb[3])
             if sysOp == .getLUNsInfoEx2 {
-                // Serves records whose LUN id >= subParam (cdb[9]); the pager resumes from
-                // the last record's first byte + 1 and stops once bit0 of the more-flag is set.
-                // Simulated list is small, so one final batch always suffices.
-                let startID = cdb[9]
+                // Serves records whose LUN id >= pager start (CDB[4], per OEM
+                // sendSystemOperation @ 0x1000a38b8 — CDB[9] carries a constant 1);
+                // the pager resumes from the last record's first byte + 1 and stops
+                // once bit0 of the more-flag is set. Simulated list is small, so one
+                // final batch always suffices.
+                let startID = cdb[4]
                 let batch = ESAModePageCodec.generateLUNInfoEx2Batch(records: volumes
                     .filter { $0.lunID >= startID }
                     .map { (lunID: $0.lunID, uniqueID: $0.uniqueID,
