@@ -496,16 +496,25 @@ public actor DroboClient {
         }
 
         if let ex2Vols, !ex2Vols.isEmpty {
-            // Merge mode-page capacity into matching LUNs, add LUNs the mode page never exposes.
+            // Merge the two sources per LUN. 0x83 (ex2) is AUTHORITATIVE for
+            // identity and capacities: on B810i fw 2.0.1 the 0x04 page's only
+            // non-empty record is slot 0, and it carries *pool aggregates*
+            // (max ≈ totalProtected, used ≈ usedProtected from 0x02) — stamping
+            // those onto ex2's LUN 0 made the first user volume claim the whole
+            // chassis (71.6 TB provisioned / 32.7 TB used). So: start from the
+            // ex2 record, fill only its zero/empty fields from the 0x04 entry,
+            // and never take used-capacity from 0x04 when ex2 served the LUN
+            // (ex2 used == 0 means "not reported", not "look at the pool page").
             for v in ex2Vols {
                 if let idx = volumes.firstIndex(where: { $0.lunID == v.lunID }) {
-                    if volumes[idx].maxCapacityBytes == 0 {
-                        volumes[idx].maxCapacityBytes = v.maxCapacityBytes
-                    }
-                    if volumes[idx].uniqueID == 0 { volumes[idx].uniqueID = v.uniqueID }
-                    if volumes[idx].name.isEmpty { volumes[idx].name = v.name }
-                    if volumes[idx].iSCSITargetName.isEmpty { volumes[idx].iSCSITargetName = v.iSCSITargetName }
-                    if volumes[idx].connectedInitiators.isEmpty { volumes[idx].connectedInitiators = v.connectedInitiators }
+                    let legacy = volumes[idx]
+                    var merged = v
+                    if merged.maxCapacityBytes == 0 { merged.maxCapacityBytes = legacy.maxCapacityBytes }
+                    if merged.uniqueID == 0 { merged.uniqueID = legacy.uniqueID }
+                    if merged.name.isEmpty { merged.name = legacy.name }
+                    if merged.iSCSITargetName.isEmpty { merged.iSCSITargetName = legacy.iSCSITargetName }
+                    if merged.connectedInitiators.isEmpty { merged.connectedInitiators = legacy.connectedInitiators }
+                    volumes[idx] = merged
                 } else {
                     volumes.append(v)
                 }
@@ -1361,7 +1370,7 @@ public actor SimulatedB810iTransport: DroboTransport {
                     .filter { $0.lunID >= startID }
                     .map { (lunID: $0.lunID, uniqueID: $0.uniqueID,
                             iqn: "iqn.2005-06.com.drobo:b810i.sim.lun\($0.lunID)",
-                            name: $0.name, maxBytes: $0.maxBytes) },
+                            name: $0.name, maxBytes: $0.maxBytes, usedBytes: nil) },
                     moreFlag: 1)
                 return batch
             }

@@ -1444,11 +1444,25 @@ public enum ESAModePageCodec {
                         }
                         name = String(decoding: units, as: UTF16.self)
                     }
-                    let rawMax = Wire.be64(b, base + 0x111)
+                    // Capacity fields (both BE64, byte-swapped by HToN in OEM):
+                    //   +0x109 = provisioned max capacity — live values are exact
+                    //            TiB multiples (8/16/2 TiB…) summing *under* the
+                    //            pool total but *over* pool used, so this cannot
+                    //            be the used figure.
+                    //   +0x111 = used capacity — all-ones on every live record
+                    //            observed (fw 2.0.1 does not report per-LUN used
+                    //            here; the host pushes it via sysop 0x0b instead),
+                    //            so all-ones maps to 0 = unknown.
+                    // (This pair was previously read swapped — +0x111 as max —
+                    // which made every ex2 volume report max 0 and let the 0x04
+                    // page's pool-aggregate slot-0 numbers leak into LUN 0.)
+                    let provMax = Wire.be64(b, base + 0x109)
+                    let rawUsed = Wire.be64(b, base + 0x111)
                     volumes.append(ESALUNVolume(
                         lunID: lunID,
                         uniqueID: uniqueID,
-                        maxCapacityBytes: rawMax == UInt64.max ? 0 : rawMax,
+                        maxCapacityBytes: provMax == UInt64.max ? 0 : provMax,
+                        usedCapacityBytes: rawUsed == UInt64.max ? 0 : rawUsed,
                         name: name,
                         iSCSITargetName: iqn,
                         connectedInitiators: initiators
@@ -1460,10 +1474,12 @@ public enum ESAModePageCodec {
     }
 
     /// Generates one 0x83 batch exactly as B810i fw 2.0.1 serves it: 3-byte header +
-    /// N x 0x11d fixed records (IQN ASCII at +5, UTF-16LE name at +0x35). Pass
-    /// maxBytes == nil to emit the thin/unset all-ones sentinel observed on the live unit.
+    /// N x 0x11d fixed records (IQN ASCII at +5, UTF-16LE name at +0x35,
+    /// provisioned BE64 at +0x109, used BE64 at +0x111). Pass nil capacities to
+    /// emit the all-ones sentinel the live unit carries at +0x111 (used) — and,
+    /// hypothetically, at +0x109 (provisioned) on units that don't report it.
     public static func generateLUNInfoEx2Batch(
-        records: [(lunID: UInt8, uniqueID: UInt16, iqn: String, name: String, maxBytes: UInt64?)],
+        records: [(lunID: UInt8, uniqueID: UInt16, iqn: String, name: String, maxBytes: UInt64?, usedBytes: UInt64?)],
         version: UInt8 = 1,
         moreFlag: UInt8 = 1
     ) -> Data {
@@ -1484,7 +1500,8 @@ public enum ESAModePageCodec {
                     out[base + 0x36 + j * 2] = UInt8(unit >> 8)
                 }
             }
-            Wire.putBE64(&out, base + 0x111, rec.maxBytes ?? UInt64.max) // nil = thin sentinel
+            Wire.putBE64(&out, base + 0x109, rec.maxBytes ?? UInt64.max) // provisioned; nil = sentinel
+            Wire.putBE64(&out, base + 0x111, rec.usedBytes ?? UInt64.max) // used; nil = sentinel (live fw)
             out[base + 0x11c] = 0x40
         }
         return Data(out)

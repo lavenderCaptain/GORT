@@ -306,10 +306,10 @@ struct DroboKitConformanceTests {
             func dataIn(cdb: [UInt8], expectedLength: UInt32) async throws -> Data {
                 if cdb.first == 0xea, cdb.count > 9, cdb[3] == ESASysOp.getLUNsInfoEx2.rawValue {
                     let start = cdb[4]
-                    let all: [(lunID: UInt8, uniqueID: UInt16, iqn: String, name: String, maxBytes: UInt64?)] = [
-                        (0, 1001, "iqn.2005-06.com.drobo:b810i.fake.id0", "Alpha", 2_000_000_000_000),
-                        (1, 1002, "iqn.2005-06.com.drobo:b810i.fake.id1", "Beta", 4_000_000_000_000),
-                        (2, 1003, "iqn.2005-06.com.drobo:b810i.fake.id2", "Gamma", 8_000_000_000_000)
+                    let all: [(lunID: UInt8, uniqueID: UInt16, iqn: String, name: String, maxBytes: UInt64?, usedBytes: UInt64?)] = [
+                        (0, 1001, "iqn.2005-06.com.drobo:b810i.fake.id0", "Alpha", 2_000_000_000_000, nil),
+                        (1, 1002, "iqn.2005-06.com.drobo:b810i.fake.id1", "Beta", 4_000_000_000_000, nil),
+                        (2, 1003, "iqn.2005-06.com.drobo:b810i.fake.id2", "Gamma", 8_000_000_000_000, nil)
                     ]
                     let eligible = all.filter { $0.lunID >= start }
                     let slice = Array(eligible.prefix(2))
@@ -332,6 +332,12 @@ struct DroboKitConformanceTests {
             let snap = try await client.pollSnapshot()
             #expect(snap.volumes.map(\.lunID) == [0, 1, 2],
                     "poll \(poll) lost LUNs: got \(snap.volumes.map(\.lunID))")
+            // ex2 capacities are authoritative: the backing sim's 0x04 page
+            // reports pool-sized numbers for LUN 0 (16 TB max / 8 TB used) and
+            // must NOT leak into the ex2 LUN 0 descriptor (2 TB, used unknown).
+            #expect(snap.volumes[0].maxCapacityBytes == 2_000_000_000_000)
+            #expect(snap.volumes[0].usedCapacityBytes == 0)
+            #expect(snap.volumes[2].maxCapacityBytes == 8_000_000_000_000)
         }
     }
 

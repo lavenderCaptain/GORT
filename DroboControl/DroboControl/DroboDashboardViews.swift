@@ -832,7 +832,9 @@ struct VolumeCard: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(volume.name.isEmpty ? "LUN \(volume.lunID)" : volume.name)
                         .font(.headline)
-                    Text("LUN \(volume.lunID)  ·  Unique ID \(String(volume.uniqueID))  ·  \(DroboFormat.exactTerabytes(volume.maxCapacityBytes)) provisioned  ·  \(DroboFormat.exactTerabytes(volume.usedCapacityBytes)) used")
+                    // B810i fw 2.0.1 reports per-LUN used as all-ones (→ 0 here):
+                    // show "not reported" rather than a misleading "0 B used".
+                    Text("LUN \(volume.lunID)  ·  Unique ID \(String(volume.uniqueID))  ·  \(DroboFormat.exactTerabytes(volume.maxCapacityBytes)) provisioned  ·  \(volume.usedCapacityBytes > 0 ? DroboFormat.exactTerabytes(volume.usedCapacityBytes) + " used" : "used not reported")")
                         .font(.caption.monospaced())
                         .foregroundStyle(.secondary)
                 }

@@ -474,7 +474,8 @@ extension CdbDispatcher {
                     uniqueID: v.uniqueID,
                     iqn: "iqn.2005-06.com.drobo:b810i.\(state.serial.lowercased()).id\(v.lunID)",
                     name: v.name,
-                    maxBytes: v.maxCapacityBytes
+                    maxBytes: v.maxCapacityBytes,
+                    usedBytes: v.usedCapacityBytes
                 )
             }
             return Array(ESAModePageCodec.generateLUNInfoEx2Batch(records: records, version: 1, moreFlag: isFinal))
@@ -495,7 +496,10 @@ extension CdbDispatcher {
             let inits = Array((state.activeInitiators[v.lunID] ?? []).prefix(4))
             rec[0x107] = UInt8(inits.count)
             rec[0x108] = v.singleInitiator ? 0x04 : 0x00
-            Wire.putBE64(&rec, 0x111, v.maxCapacityBytes)
+            // +0x109 = provisioned max, +0x111 = used (live fw 2.0.1 leaves the
+            // used field all-ones; the sim tracks real used bytes, so emit them).
+            Wire.putBE64(&rec, 0x109, v.maxCapacityBytes)
+            Wire.putBE64(&rec, 0x111, v.usedCapacityBytes)
             rec[0x11c] = 0x40
             out.append(contentsOf: rec)
             for ini in inits {

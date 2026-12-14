@@ -20,8 +20,9 @@
 //  Layout per ESASCSISession::getLUNsInfoEx2 @ 0x1000a4b7c:
 //    [0]=version [1]=record count [2]=more-flag (bit0 == 1 on final batch)
 //    record: [0]=LUN id  [3..4]=BE16 unique id  [5]=IQN (ASCII)  [~0x35]=volume
-//    name (UTF-16LE, offset varies)  [0x107]=initiator block count  [0x111]=BE64
-//    max capacity (all-ones = thin sentinel)  then n x 0xe0 IQN blocks + n x 4 IP bytes
+//    name (UTF-16LE, offset varies)  [0x107]=initiator block count  [0x109]=BE64
+//    provisioned max capacity  [0x111]=BE64 used (all-ones = not reported)
+//    then n x 0xe0 IQN blocks + n x 4 IP bytes
 //
 
 import Foundation
@@ -230,8 +231,10 @@ struct LUNInfoEx2ConformanceTests {
         #expect(vols[1].uniqueID == 1003)
         #expect(vols[2].name == "Backups-AmyWork")
         #expect(vols[3].name == "Drobo Cold Storage")
-        // all-ones BE64 @ +0x111 is the thin/unset sentinel -> 0
-        #expect(vols.allSatisfy { $0.maxCapacityBytes == 0 })
+        // Provisioned max is the BE64 @ +0x109 (exact TiB multiples);
+        // the BE64 @ +0x111 (used) is all-ones on this firmware -> 0.
+        #expect(vols.map(\.maxCapacityBytes) == [4_398_046_511_104, 17_592_186_044_416, 2_199_023_185_920, 17_592_186_044_416])
+        #expect(vols.allSatisfy { $0.usedCapacityBytes == 0 })
     }
 
     // MARK: Batch 3 — records with trailing connected-initiator blocks
@@ -241,6 +244,7 @@ struct LUNInfoEx2ConformanceTests {
         let vols = try ESAModePageCodec.parseLUNInfoEx2([liveLunEx2_batch3])
         #expect(vols.count == 3)                        // LUNs 5, 7, 8
         #expect(vols[0].name == "Drobo Cold Storage")    // re-served at the batch boundary
+        #expect(vols.map(\.maxCapacityBytes) == [17_592_186_044_416, 2_199_023_185_920, 8_796_093_022_208])
         #expect(vols[2].lunID == 8)
         #expect(vols[2].connectedInitiators ==
                 ["iqn.1995-12.com.attotech:xtendsan:ser.C02ZPYWPMD6N @ 192.168.2.112"])
@@ -255,6 +259,8 @@ struct LUNInfoEx2ConformanceTests {
         #expect(vols.count == 1)
         #expect(vols[0].lunID == 10)
         #expect(vols[0].uniqueID == 1021)
+        #expect(vols[0].maxCapacityBytes == 8_796_093_022_208)
+        #expect(vols[0].usedCapacityBytes == 0)
         #expect(vols[0].iSCSITargetName == "iqn.2005-06.com.drobo:b810i.dra184801c00172.id10")
         #expect(vols[0].connectedInitiators ==
                 ["iqn.1995-12.com.attotech:xtendsan:ser.G7WKCG9065 @ 192.168.2.105"])
@@ -278,17 +284,19 @@ struct LUNInfoEx2ConformanceTests {
 
     @Test("generateLUNInfoEx2Batch -> parseLUNInfoEx2 round trip preserves all decoded fields")
     func generateParseRoundTrip() throws {
-        let recs: [(lunID: UInt8, uniqueID: UInt16, iqn: String, name: String, maxBytes: UInt64?)] = [
-            (0, 1001, "iqn.2005-06.com.drobo:b810i.sim.lun0", "Media Vault", 16_000_000_000_000),
-            (1, 1002, "iqn.2005-06.com.drobo:b810i.sim.lun1", "Archive & Backups", nil)
+        let recs: [(lunID: UInt8, uniqueID: UInt16, iqn: String, name: String, maxBytes: UInt64?, usedBytes: UInt64?)] = [
+            (0, 1001, "iqn.2005-06.com.drobo:b810i.sim.lun0", "Media Vault", 16_000_000_000_000, 5_000_000_000_000),
+            (1, 1002, "iqn.2005-06.com.drobo:b810i.sim.lun1", "Archive & Backups", nil, nil)
         ]
         let batch = ESAModePageCodec.generateLUNInfoEx2Batch(records: recs)
         let vols = try ESAModePageCodec.parseLUNInfoEx2([batch])
         #expect(vols.count == 2)
         #expect(vols[0].name == "Media Vault")
         #expect(vols[0].maxCapacityBytes == 16_000_000_000_000)
+        #expect(vols[0].usedCapacityBytes == 5_000_000_000_000)
         #expect(vols[1].name == "Archive & Backups")
-        #expect(vols[1].maxCapacityBytes == 0)           // nil = thin sentinel
+        #expect(vols[1].maxCapacityBytes == 0)           // nil = all-ones sentinel -> 0
+        #expect(vols[1].usedCapacityBytes == 0)          // nil = all-ones sentinel -> 0
         #expect(vols[0].iSCSITargetName.contains("sim.lun0"))
     }
 
