@@ -729,6 +729,21 @@ public enum CdbDispatcher {
             Wire.putBE16(&d, 0, UInt16(state.dimmingLevel))
             return CdbResult(data: d, sense: [])
 
+        case ESASysOp.resizeLUNs.rawValue:
+            // ESASCSISession::resizeLUNS @ 0x1000a7f78: 4-byte BE32 Data-Out =
+            // new uniform LUN size in TiB. OEM uses it to re-tile the pool,
+            // then restarts ("RESIZING LUN SIZE. EXPECT DROBO RESTART").
+            // Sim: apply the uniform size to every existing volume.
+            guard payload.count >= 4 else { return CdbResult(data: [], sense: senseInvalidCDBField()) }
+            let tiB = payload.withUnsafeBufferPointer { Wire.be32($0, 0) }
+            let newBytes = UInt64(tiB) << 40
+            guard newBytes > 0 else { return CdbResult(data: [], sense: senseInvalidCDBField()) }
+            for i in state.volumes.indices {
+                state.volumes[i].maxCapacityBytes = newBytes
+            }
+            state.recordEvent(type: 0x0f, state: UInt8(clamping: tiB))
+            return CdbResult(data: [], sense: [])
+
         case ESASysOp.getNextUniqueLUNID.rawValue:
             // Client parses a 2-byte BE16 (DroboSession.nextUniqueLUNID / DDService64d).
             let id = state.nextUniqueLUNID

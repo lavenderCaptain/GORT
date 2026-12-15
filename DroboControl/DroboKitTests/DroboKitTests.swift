@@ -107,6 +107,35 @@ struct DroboKitConformanceTests {
         #expect(ESADimScale.position(forRaw: 12) == 6) // between 11 and 15 → 11
     }
 
+    @Test("resizeLUNs sysop 0x0f: CDB + 4-byte BE32 TiB payload match ESASCSISession::resizeLUNS @ 0x1000a7f78")
+    func resizeLUNsWireFormat() async throws {
+        let cdb = ESACDB.systemOperation(
+            opcode: ESASysOp.resizeLUNs.rawValue,
+            sequence: 7,
+            length: 4,
+            isDataIn: false
+        )
+        // 0xea vendor op, cdb[2] data-out (no 0x80), opcode 0x0f, seq 7, BE16 length 4.
+        #expect(cdb.count == 10)
+        #expect(cdb[0] == 0xea && cdb[1] == 0x10)
+        #expect(cdb[2] == 0x00)
+        #expect(cdb[3] == 0x0f)
+        #expect(cdb[4] == 7)
+        #expect(Array(cdb[7...8]) == [0x00, 0x04])
+
+        // Payload: new uniform LUN size in TiB as BE32 (OEM FormatLUN "LunSize" unit).
+        let sim = SimulatedB810iTransport(scenario: .healthy, readOnlyLocked: false)
+        let client = DroboClient(transport: sim)
+        let before = try await client.pollSnapshot()
+        #expect(Set(before.volumes.map { $0.maxCapacityBytes }).count > 1) // mixed sizes
+
+        try await client.resizeLUNs(newSizeInTiB: 17)
+        let after = try await client.pollSnapshot()
+        let tiB17: UInt64 = 17 << 40
+        #expect(after.volumes.count == before.volumes.count)
+        #expect(after.volumes.allSatisfy { $0.maxCapacityBytes == tiB17 })
+    }
+
     @Test("Options2: dual-disk is FeatureStates bit 0; mask round-trip preserves other bits")
     func options2DualDiskBit0() throws {
         // Live B810i feature mask 0x17 (dual-disk enabled) → bit 0 set.

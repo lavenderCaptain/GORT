@@ -201,3 +201,31 @@ struct RoundTripTests {
         #expect(serial == "DRA184801C00172")
     }
 }
+
+/// Own engine: the OEM 0x0f resize mutates every volume's size, so it must not
+/// share state with the round-trip tests above.
+struct ResizeLUNsTests {
+
+    private let engine = SimEngine()
+
+    @Test("resizeLUNs sysop 0x0f: 4-byte BE32 TiB re-tiles every volume (OEM global resize)")
+    func resizeLUNs() throws {
+        // ESASCSISession::resizeLUNS @ 0x1000a7f78: Data-Out, 4-byte BE32 = TiB.
+        let cdb = ESACDB.systemOperation(opcode: ESASysOp.resizeLUNs.rawValue, sequence: 2, length: 4, isDataIn: false)
+        var payload = [UInt8](repeating: 0, count: 4)
+        Wire.putBE32(&payload, 0, 2) // 2 TiB
+        let hdr = GortProtocol.makeDataOutRequest(cdb: cdb, payload: Data(payload))
+        let resp = Array(engine.handleCdb(header: hdr, payload: Data(payload)))
+        #expect(resp[11] == 0x00) // GOOD
+        let tiB2: UInt64 = 2 << 40
+        #expect(!engine.state.volumes.isEmpty)
+        #expect(engine.state.volumes.allSatisfy { $0.maxCapacityBytes == tiB2 })
+
+        // The LUN page (MODE SENSE 0x04) must agree with the state.
+        let scdb = ESACDB.modeSense10(subPage: 0x04, allocationLength: 256)
+        let shdr = GortProtocol.makeDataInRequest(cdb: scdb, expectedDataLength: 256)
+        let sresp = Array(engine.handleCdb(header: shdr, payload: Data()))
+        let luns = try ESAModePageCodec.parseLUNInfo(Data(sresp[47...]))
+        #expect(luns.allSatisfy { $0.maxCapacityBytes == tiB2 })
+    }
+}

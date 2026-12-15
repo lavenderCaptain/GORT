@@ -716,6 +716,7 @@ struct VolumesListView: View {
     @State private var confirmDeleteLUN: UInt8?
     @State private var renameTarget: ESALUNVolume?
     @State private var resizeTarget: ESALUNVolume?
+    @State private var showOEMResize = false
 
     var body: some View {
         ScrollView {
@@ -729,6 +730,13 @@ struct VolumesListView: View {
                             .foregroundStyle(.secondary)
                     }
                     Spacer()
+                    Button {
+                        showOEMResize = true
+                    } label: {
+                        Label("OEM Resize…", systemImage: "arrow.up.left.and.arrow.down.right")
+                    }
+                    .disabled(store.isReadOnlyLocked)
+                    .help("OEM-native global LUN resize (sysop 0x0f): retiles every LUN to one size; the device restarts.")
                     Button {
                         showAddForm = true
                     } label: {
@@ -789,6 +797,9 @@ struct VolumesListView: View {
         }
         .sheet(item: $resizeTarget) { vol in
             ResizeVolumeSheet(volume: vol, maxLimitBytes: snapshot.configuration.maxLUNSize, store: store)
+        }
+        .sheet(isPresented: $showOEMResize) {
+            OEMResizeVolumeSheet(snapshot: snapshot, store: store)
         }
     }
 
@@ -1110,6 +1121,76 @@ struct ResizeVolumeSheet: View {
         .frame(width: 420)
         .onAppear {
             sizeGB = max(100, Double(volume.maxCapacityBytes / 1_000_000_000))
+        }
+    }
+}
+
+/// OEM-native global LUN resize (sysop 0x0f `resizeLUNs`, DDService64d
+/// `ESASCSISession::resizeLUNS` @ 0x1000a7f78). The OEM Dashboard never exposed
+/// this in a UI; it is reached through the FormatLUN (0x22) flow, whose service
+/// side (`ResizePartitionFormat` @ 0x10006b7a2) logs "RESIZING LUN SIZE.
+/// EXPECT DROBO RESTART". The payload is a BE32 TiB count applied to ALL LUNs.
+struct OEMResizeVolumeSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    let snapshot: DroboSnapshot
+    let store: DroboMonitorStore
+
+    @State private var sizeTiB: Double = 1
+    @State private var confirmed = false
+
+    private static let tiB: UInt64 = 1 << 40
+
+    private var maxTiB: Int {
+        max(1, Int(snapshot.configuration.maxLUNSize / Self.tiB))
+    }
+
+    private var projectedLUNCount: Int {
+        let newSize = UInt64(sizeTiB) * Self.tiB
+        guard newSize > 0 else { return 0 }
+        return Int(snapshot.capacity.totalProtected / newSize)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("OEM LUN Resize (sysop 0x0f)")
+                    .font(.title3.weight(.semibold))
+                Text("Firmware re-tiles the protected pool into uniform LUNs of the chosen size, then restarts. The OEM reaches this only through its FormatLUN flow; applying it may require re-adding volumes afterwards.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("New uniform LUN size: \(Int(sizeTiB)) TiB  →  ~\(projectedLUNCount) LUN(s) of the protected pool")
+                    .font(.subheadline.weight(.medium))
+                Slider(value: $sizeTiB, in: 1...Double(maxTiB), step: 1)
+            }
+
+            Toggle("I understand this re-sizes ALL LUNs and restarts the device", isOn: $confirmed)
+                .font(.caption)
+
+            HStack {
+                Button("Cancel") { dismiss() }
+                Spacer()
+                Button("Resize & Restart") {
+                    let tib = UInt32(sizeTiB)
+                    dismiss()
+                    Task { await store.resizeLUNs(newSizeInTiB: tib) }
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(store.isReadOnlyLocked || !confirmed)
+            }
+        }
+        .padding(24)
+        .frame(width: 460)
+        .onAppear {
+            // Default to the LUN size the most volumes already use, if any.
+            let sizes = snapshot.volumes.map { Int($0.maxCapacityBytes / Self.tiB) }
+            let tally = Dictionary(grouping: sizes, by: { $0 }).mapValues(\.count)
+            if let mode = tally.max(by: { $0.value < $1.value })?.key, mode >= 1 {
+                sizeTiB = min(Double(maxTiB), Double(mode))
+            }
         }
     }
 }

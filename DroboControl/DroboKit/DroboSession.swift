@@ -953,6 +953,31 @@ public actor DroboClient {
         try await transport.dataOut(cdb: cdb, payload: page, operationName: "Resize Volume")
     }
 
+    /// OEM sysop 0x0f — `ESASCSISession::resizeLUNS` (DDService64d @ 0x1000a7f78):
+    /// a **global** LUN resize. The 4-byte Data-Out payload is the new uniform
+    /// LUN size in **TiB (2^40 bytes)** as BE32 — the same unit the OEM
+    /// eCmdFormatLUN (0x22) XML `LunSize` parameter uses; the service's
+    /// `ResizePartitionFormat` @ 0x10006b7a2 logs "NEW LUN SIZE: %d TB" for it.
+    ///
+    /// Firmware behavior (per the OEM trace strings): it re-tiles the protected
+    /// pool into (pool ÷ size) uniform LUNs and **restarts** —
+    /// "RESIZING LUN SIZE. EXPECT DROBO RESTART" @ 0x100401d9a. The OEM reaches
+    /// this only through the FormatLUN flow, which then re-formats the new LUNs
+    /// with sysop 0x10 (`partitionFormatESA`, 0x220-byte payload). There is no
+    /// per-LUN set-size sysop in the OEM: per-LUN size changes are delete (0x13)
+    /// + create (0x12), or this global re-tile.
+    public func resizeLUNs(newSizeInTiB: UInt32) async throws {
+        var payload = [UInt8](repeating: 0, count: 4)
+        Wire.putBE32(&payload, 0, newSizeInTiB)
+        let cdb = ESACDB.systemOperation(
+            opcode: ESASysOp.resizeLUNs.rawValue,
+            sequence: nextSequence(),
+            length: 4,
+            isDataIn: false
+        )
+        try await transport.dataOut(cdb: cdb, payload: Data(payload), operationName: "Resize LUNs")
+    }
+
     // MARK: - Volume (LUN) Management
 
     /// Fetches the next free unique LUN ID the firmware is willing to assign.
@@ -1471,6 +1496,13 @@ public actor SimulatedB810iTransport: DroboTransport {
                 dimLevel = payload.withUnsafeBytes { Wire.be16($0.bindMemory(to: UInt8.self), 0) }
             case .identifyESA:
                 blinkCount += 1
+            case .resizeLUNs where payload.count >= 4:
+                // OEM sysop 0x0f: 4-byte BE32 TiB → uniform re-tile of all LUNs.
+                let tiB = payload.withUnsafeBytes { Wire.be32($0.bindMemory(to: UInt8.self), 0) }
+                let newBytes = UInt64(tiB) << 40
+                if newBytes > 0 {
+                    volumes = volumes.map { ($0.lunID, $0.uniqueID, $0.name, newBytes) }
+                }
             case .getNextUniqueLUNID:
                 break
             default:

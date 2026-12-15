@@ -1069,6 +1069,21 @@ public final class DroboMonitorStore {
         }
     }
 
+    /// OEM-native global LUN resize (sysop 0x0f). Retiles every LUN to
+    /// `newSizeInTiB` and the firmware restarts itself — see
+    /// `DroboClient.resizeLUNs` for the reverse-engineering provenance.
+    public func resizeLUNs(newSizeInTiB: UInt32) async {
+        guard let client else { return }
+        do {
+            try await client.resizeLUNs(newSizeInTiB: newSizeInTiB)
+            log("Sent OEM LUN resize: all LUNs → \(newSizeInTiB) TiB (device will restart)", severity: .healthy)
+            await refreshNow()
+        } catch {
+            lastError = error.localizedDescription
+            log(error.localizedDescription, severity: .warning)
+        }
+    }
+
     /// Toggles Single-Initiator vs Multi-Host access for a volume.
     public func setSingleInitiator(lunID: UInt8, enforce: Bool) async {
         guard let client else { return }
