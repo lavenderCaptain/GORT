@@ -31,6 +31,8 @@ b810i-analysis-handoff/
     ├── tm_socket_protocol_ref.md         (DRINETTM/DRIDDSVC/ACK framing, eCmd routing)
     ├── local_scsi_protocol_ref.md
     ├── b810i_firmware_subpage_matrix.md  (live probe results per sub-page)
+    ├── lun_sizing_and_resize.md          (LUN capacity is fixed at creation; 0x04
+    │                                       writes ignored; delete+create = real resize)
     └── ecmd-*.txt                        (104-entry eCmd table, confirmed node names)
 ```
 

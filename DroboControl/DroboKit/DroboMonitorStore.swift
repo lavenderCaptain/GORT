@@ -1061,7 +1061,9 @@ public final class DroboMonitorStore {
         guard let client else { return }
         do {
             try await client.resizeVolume(lunID: lunID, newMaxCapacityBytes: newMaxCapacityBytes)
-            log("Resized LUN \(lunID) to \(DroboFormat.bytes(newMaxCapacityBytes))", severity: .healthy)
+            // Honest status: fw 2.0.1 accepts this write but does not change the
+            // LUN's capacity (see lun_sizing_and_resize.md).
+            log("Sent capacity write for LUN \(lunID) (\(DroboFormat.bytes(newMaxCapacityBytes))) — acknowledged; size unchanged on fw 2.0.1", severity: .healthy)
             await refreshNow()
         } catch {
             lastError = error.localizedDescription

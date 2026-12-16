@@ -104,6 +104,11 @@ this generation serves. The CDB for a 1-record add is byte-exact:
 > **Unverified against live firmware** — no writes have been issued. The
 > read-only safe-mode gate remains the default; writes require an explicit
 > unlock.
+ > **Capacity writes are a proven no-op:** `lun_sizing_and_resize.md` shows
+ > (firmware 2.0.1 call-graph) that the per-LUN max-capacity array
+ > (`max_lba_per_lun`) has no host-reachable writer — a `0x04` write carrying
+ > a new `maxCap` for an *existing* LUN is accepted but ignored. Per-LUN
+ > sizing is create (`0x12`) / delete (`0x13`) only.
 
 ## 5. UDP 5002 discovery
 

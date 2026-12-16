@@ -946,6 +946,18 @@ public actor DroboClient {
         try await transport.dataOut(cdb: cdb, payload: page, operationName: enforce ? "Enforce Single Initiator" : "Allow Multi-Host")
     }
 
+    /// Writes a LUN v1 (subpage `0x04`) mode page with a new maxCapacity —
+    /// the wire-conformant "resize" write.
+    ///
+    /// **Proven no-op for capacity on firmware 2.0.1.** The VxWorks
+    /// storage plane's per-LUN max-capacity array (`max_lba_per_lun`) has
+    /// exactly one writer in the entire image: `msSetMaxLBA`, called only
+    /// from `setMaxLbaSc`, a VxWorks *shell command* that is not reachable
+    /// over iSCSI/GORTMGMT. The production CDB path only reads the array
+    /// (`msGetMaxLBA`), so the firmware accepts this write and returns GOOD
+    /// but the LUN's capacity is unchanged. LUN size is fixed at creation:
+    /// the real per-LUN "resize" is delete (`0x13`) + create (`0x12`).
+    /// See `b810i-analysis-handoff/docs/lun_sizing_and_resize.md`.
     public func resizeVolume(lunID: UInt8, newMaxCapacityBytes: UInt64) async throws {
         let rec = ESAModePageCodec.generateLUNInfoRecord(lunID: lunID, maxCapacity: newMaxCapacityBytes, extra: 0)
         let page = ESAModePageCodec.generateLUNInfoPage(records: [rec], subPage: ESASubPage.lunInfo.rawValue)

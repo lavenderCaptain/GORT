@@ -1094,16 +1094,29 @@ struct ResizeVolumeSheet: View {
                 Slider(value: $sizeGB, in: 100...max(maxLimitGB, 16_000), step: 100)
             }
 
+            // Firmware finding (lun_sizing_and_resize.md): the B810i's per-LUN
+            // max-capacity array has no host-reachable writer, so this write is
+            // accepted and then ignored on fw 2.0.1 — size is fixed at creation.
+            Label {
+                Text("The firmware accepts but ignores capacity writes on existing LUNs (verified in the 2.0.1 firmware image — LUN size is fixed at creation). To actually resize this volume: delete it, then create a new LUN at this size. Note that data on the LUN does not survive the delete.")
+                    .font(.caption)
+                    .fixedSize(horizontal: false, vertical: true)
+            } icon: {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.yellow)
+            }
+
             HStack {
                 Button("Cancel") { dismiss() }
                 Spacer()
-                Button("Apply Size") {
+                Button("Send (no-op on 2.0.1)") {
                     let bytes = UInt64(sizeGB) * 1_000_000_000
                     dismiss()
                     Task { await store.resizeVolume(lunID: volume.lunID, newMaxCapacityBytes: bytes) }
                 }
                 .buttonStyle(.borderedProminent)
                 .disabled(store.isReadOnlyLocked)
+                .help("Sends the wire-conformant MODE SELECT 0x04 capacity write; firmware 2.0.1 acknowledges it but does not change the LUN size.")
             }
         }
         .padding(24)
