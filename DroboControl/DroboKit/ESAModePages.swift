@@ -60,7 +60,7 @@ public enum ESASysOp: UInt8, Sendable {
     case oldFormatFAT32        = 0x0c // Legacy FAT32 partition format
     case standbyESA            = 0x0d // Graceful standby / spin-down
     case formatStatusQuery     = 0x0e // Poll async format completion (0 = done, 0x10 = busy)
-    case resizeLUNs            = 0x0f // GLOBAL LUN resize: 4-byte BE32 Data-Out = new uniform LUN size (TiB). Firmware re-tiles the protected pool and restarts (OEM: ESASCSISession::resizeLUNS, used only by the eCmdFormatLUN flow)
+    case resizeLUNs            = 0x0f // DESTRUCTIVE global LUN repartition: 4-byte BE32 Data-Out = new uniform LUN size (TiB). OEM fires it only inside eCmdFormatLUN, immediately followed by RemoveAllLUNs + reformat — every LUN is deleted and rebuilt, so data does not survive. Not exposed in the UI.
     case partitionFormatESA    = 0x10 // Partition + format + label LUN
     case createLUN             = 0x12 // Provision new LUN: [be64 cap, lunID, 0, be16 uniqueID]
     case deleteLUN             = 0x13 // De-provision LUN:  [be16 uniqueID, lunID, 0]

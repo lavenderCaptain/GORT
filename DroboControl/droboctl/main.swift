@@ -25,8 +25,6 @@ var demoMode = false
 var probePages: [UInt8]?
 var probeSysop: UInt8?
 var probeLength: UInt16 = 0x1000
-var resizeTiB: UInt32?
-var resizeConfirmed = false
 
 func printUsage() {
     print("""
@@ -40,9 +38,6 @@ func printUsage() {
                                                  and decoded fields, for byte-exact conformance pinning;
                                                  --sysop = raw data-in 0xea vendor sysop capture (e.g. 0x83 getLUNsInfoEx2)
 
-       droboctl resize --host <B810i-IP> --tib <N> [--yes]
-                                                  OEM-native global LUN resize (sysop 0x0f): retiles ALL LUNs to N TiB;
-                                                  the device RESTARTS. Without --yes this is a dry run.
     """)
 }
 
@@ -56,8 +51,6 @@ while idx < args.count {
         subcommand = "discover"
     case "probe":
         subcommand = "probe"
-    case "resize":
-        subcommand = "resize"
     case "--host", "-h":
         guard idx + 1 < args.count else { printUsage(); exit(2) }
         targetHost = args[idx + 1]
@@ -106,12 +99,6 @@ while idx < args.count {
         }
         probeLength = n
         idx += 1
-    case "--tib":
-        guard idx + 1 < args.count, let n = UInt32(args[idx + 1]) else { printUsage(); exit(2) }
-        resizeTiB = n
-        idx += 1
-    case "--yes":
-        resizeConfirmed = true
 
     case "--help", "-?":
         printUsage()
@@ -355,45 +342,6 @@ Task {
                 }
                 print()
             }
-        } catch {
-            fputs("droboctl error: \(error.localizedDescription)\n", stderr)
-            exit(1)
-        }
-        return
-    }
-
-    if subcommand == "resize" {
-        // OEM-native global LUN resize (sysop 0x0f, ESASCSISession::resizeLUNS).
-        // 4-byte BE32 Data-Out = new uniform LUN size in TiB. Firmware re-tiles
-        // the protected pool and restarts ("RESIZING LUN SIZE. EXPECT DROBO RESTART").
-        // This is the ONE write subcommand: it opens the session with writes enabled,
-        // so it requires both an explicit size and --yes to actually send.
-        guard let host = targetHost, !host.isEmpty else {
-            fputs("droboctl error: resize needs --host <B810i-IP>.\n", stderr)
-            exit(2)
-        }
-        guard let tib = resizeTiB, tib > 0 else {
-            fputs("droboctl error: resize needs --tib <new uniform LUN size in TiB, 1...>.\n", stderr)
-            exit(2)
-        }
-        let bytes = UInt64(tib) << 40
-        print("OEM LUN resize (sysop 0x0f)")
-        print("  host:            \(host)")
-        print("  new uniform size:\(tib) TiB (\(bytes) bytes)")
-        print("  effect:          re-tiles ALL LUNs to that size; device RESTARTS")
-        print("                    (OEM: 'RESIZING LUN SIZE. EXPECT DROBO RESTART')")
-        print("  OEM wire:        CDB ea 10 00 0f <seq> 00 21 00 04 …  Data-Out: \(String(format: "%02x%02x%02x%02x", (tib >> 24) & 0xff, (tib >> 16) & 0xff, (tib >> 8) & 0xff, tib & 0xff))")
-        guard resizeConfirmed else {
-            print("  DRY RUN — nothing sent. Add --yes to confirm the restart.")
-            exit(0)
-        }
-        do {
-            let t = GortTCPTransport(host: host, port: GortProtocol.managementPort, readOnlyLocked: false)
-            try await t.connect()
-            defer { await t.disconnect() }
-            let client = DroboClient(transport: t)
-            try await client.resizeLUNs(newSizeInTiB: tib)
-            print("  SENT. The device will re-tile its LUNs and restart. Re-run `droboctl status --host \(host)` after it comes back.")
         } catch {
             fputs("droboctl error: \(error.localizedDescription)\n", stderr)
             exit(1)
