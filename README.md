@@ -38,6 +38,7 @@ Decodes are pinned byte-for-byte to live captures (uptime, counters, and layout)
 ## Building
 
 - **App / CLI / tests:** open `GORT.xcworkspace` (or `GortControl/GortControl.xcodeproj`) in Xcode (macOS, Swift 6). Run `GortKitTests` for the full conformance suite.
+- **Universal DMG package:** `./scripts/package-dmg.sh <version>` builds `GortControl.app` (embedding `GortMenuHelper.app`) + `gortctl` (`arm64` + `x86_64`) into `dist/GortControl-<version>.dmg`.
 - **Simulator:** `swift test --package-path GortSim` (or `swift run --package-path GortSim gortsim`).
 - **C++ core:** `cmake -S core -B core/build && cmake --build core/build && ctest --test-dir core/build`
 - **Demo without hardware:** `gortctl status --demo` renders every dashboard section from pinned synthetic data.
