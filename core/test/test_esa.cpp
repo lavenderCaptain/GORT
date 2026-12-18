@@ -1,15 +1,15 @@
 // ---------------------------------------------------------------------------
-// test_esa.cpp -- conformance tests for drobo::esa.
+// test_esa.cpp -- conformance tests for gort::esa.
 // Mirrors the self-tests in analysis/esacipher.py. These must pass
 // byte-for-byte; they are the conformance contract for the C++ core.
 // ---------------------------------------------------------------------------
 
-#include "drobo/esa.hpp"
+#include "gort/esa.hpp"
 
 #include <cstdio>
 #include <string>
 
-using namespace drobo::esa;
+using namespace gort::esa;
 
 static int g_fail = 0;
 #define CHECK(cond, msg) do { \
@@ -24,7 +24,7 @@ static int g_fail = 0;
 } while (0)
 
 int main() {
-    std::printf("== drobo::esa conformance tests ==\n");
+    std::printf("== gort::esa conformance tests ==\n");
 
     // 1. cipher round-trip (symmetry)
     {

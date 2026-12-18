@@ -16,8 +16,11 @@ build/
 core/build/
 
 # --- SwiftPM build outputs ---
-/DroboSim/.build/
-/DroboControl/.build/
+/GortSim/.build/
+/GortControl/.build/
+
+# --- Coding assistant / IDE artifacts ---
+skills/
 
 # --- Ghidra tool installs + downloads (re-downloadable, multi-GB) ---
 /ghidra/

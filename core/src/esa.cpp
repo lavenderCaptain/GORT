@@ -1,14 +1,14 @@
 // ---------------------------------------------------------------------------
-// drobo::esa -- implementation. Byte-for-byte port of analysis/esacipher.py.
+// gort::esa -- implementation. Byte-for-byte port of analysis/esacipher.py.
 // Provenance addresses (Ghidra decompilation of DDService64d) per function.
 // ---------------------------------------------------------------------------
 
-#include "drobo/esa.hpp"
+#include "gort/esa.hpp"
 
 #include <algorithm>
 #include <stdexcept>
 
-namespace drobo::esa {
+namespace gort::esa {
 
 namespace {
 [[noreturn]] void die(const char* what) { throw std::runtime_error(what); }
@@ -300,4 +300,4 @@ std::string to_hex(const std::uint8_t* b, std::size_t n) {
 }
 std::string to_hex(const Buffer& b) { return to_hex(b.data(), b.size()); }
 
-}  // namespace drobo::esa
+}  // namespace gort::esa
