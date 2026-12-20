@@ -50,6 +50,12 @@ public final class SimEngine: @unchecked Sendable {
         return state
     }
 
+    public var rebootGeneration: UInt64 {
+        lock.lock()
+        defer { lock.unlock() }
+        return state.rebootCount
+    }
+
     // MARK: Login (first frame on the socket)
 
     /// `frame` = 47-byte header + NUL-terminated clientID.

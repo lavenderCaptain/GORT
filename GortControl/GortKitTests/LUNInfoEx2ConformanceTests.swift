@@ -306,4 +306,20 @@ struct LUNInfoEx2ConformanceTests {
             _ = try ESAModePageCodec.parseLUNInfoEx2([liveLunEx2_batch0.prefix(300)])
         }
     }
+
+    @Test("generateLUNInfoEx2Batch encodes name at +0x86 and handles 1-char & non-ASCII names")
+    func offset86AndShortNamesRoundTrip() throws {
+        let recs: [(lunID: UInt8, uniqueID: UInt16, iqn: String, name: String, maxBytes: UInt64?, usedBytes: UInt64?)] = [
+            (0, 1001, "iqn.2005-06.com.drobo:b810i.sim.id0", "X", 2_000_000_000_000, 0),
+            (1, 1002, "iqn.2005-06.com.drobo:b810i.sim.id1", "日本", 4_000_000_000_000, nil)
+        ]
+        let batch = ESAModePageCodec.generateLUNInfoEx2Batch(records: recs)
+        let bytes = Array(batch)
+        // Record 0 name "X" is UTF-16LE at 3 + 0x86
+        #expect(bytes[3 + 0x86] == 0x58 && bytes[3 + 0x87] == 0x00)
+        let vols = try ESAModePageCodec.parseLUNInfoEx2([batch])
+        #expect(vols.count == 2)
+        #expect(vols[0].name == "X")
+        #expect(vols[1].name == "日本")
+    }
 }

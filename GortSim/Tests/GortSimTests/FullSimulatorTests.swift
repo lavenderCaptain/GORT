@@ -38,7 +38,7 @@ struct FullSimulatorTests {
         #expect(fileStore.read(lun: 0, lba: 4, blocks: 2, capacityBytes: 16_777_216) == [UInt8](repeating: 0, count: 1024))
     }
 
-    @Test("Stateful management: GortControl 0x7a 0x04 add/delete, 0x05 rename, 0x0d vol rename, 0x18 dim BE16, 0x20 nextID BE16, 0x30/0x31/0x0a/0x0b")
+    @Test("Stateful management: 0xea 0x12/0x10/0x13 LUN lifecycle, 0x05/0x0d rename, 0x18 dim BE16, 0x0a/0x0b write-only, legacy rejections")
     func statefulManagementOperations() throws {
         let engine = SimEngine(state: .simulatorPreset())
         let t = LoopbackTransport(engine: engine)
@@ -50,60 +50,87 @@ struct FullSimulatorTests {
         let uid1 = idRaw.withUnsafeBytes { Wire.be16($0.bindMemory(to: UInt8.self), 0) }
         #expect(uid1 == 1003)
 
-        // 2. Add volume using GortControl's exact 0x7a 0x04 24-byte page + 0x15 mapping + 0x0d name
+        // 2. Unsupported legacy MODE SELECT pages (0x04, 0x15) MUST return CHECK CONDITION 0x05/0x24
         let rec = ESAModePageCodec.generateLUNInfoRecord(lunID: 2, maxCapacity: 3_000_000_000_000, extra: 0)
         let page04 = ESAModePageCodec.generateLUNInfoPage(records: [rec], subPage: 0x04)
-        try t.dataOut(cdb: ESACDB.modeSelect10(subPage: 0x04, payloadLength: UInt16(page04.count)), payload: page04)
+        #expect(throws: ESAError.self) {
+            try t.dataOut(cdb: ESACDB.modeSelect10(subPage: 0x04, payloadLength: UInt16(page04.count)), payload: page04)
+        }
         let mapPage = ESAModePageCodec.generateLUNMapping(lunID: 2, index: uid1, name: "MediaScratch")
-        try t.dataOut(cdb: ESACDB.modeSelect10(subPage: 0x15, payloadLength: UInt16(mapPage.count)), payload: mapPage)
-        let namePage = ESAModePageCodec.generateSetLUNName(lunID: 2, name: "MediaScratch")
-        try t.dataOut(cdb: ESACDB.modeSelect10(subPage: 0x0d, payloadLength: UInt16(namePage.count)), payload: namePage)
+        #expect(throws: ESAError.self) {
+            try t.dataOut(cdb: ESACDB.modeSelect10(subPage: 0x15, payloadLength: UInt16(mapPage.count)), payload: mapPage)
+        }
+
+        // 3. Add volume via FW 2.0.1 sysops: 0xea 0x12 createLUN + 0xea 0x10 partitionFormatESA + 0x55 0x0d name
+        var createPayload = [UInt8](repeating: 0, count: 12)
+        Wire.putBE64(&createPayload, 0, 3_000_000_000_000)
+        Wire.putBE16(&createPayload, 10, uid1)
+        try t.dataOut(
+            cdb: ESACDB.systemOperation(opcode: ESASysOp.createLUN.rawValue, sequence: 1, length: 12, isDataIn: false),
+            payload: Data(createPayload)
+        )
+        var fmtPayload = [UInt8](repeating: 0, count: 0x220)
+        Wire.putBE32(&fmtPayload, 0, 2) // lunID = 2
+        Wire.putBE32(&fmtPayload, 4, 1) // op = format
+        let lbl = Array("MediaScratch".utf8)
+        fmtPayload.replaceSubrange(0x0c..<(0x0c + lbl.count), with: lbl)
+        try t.dataOut(
+            cdb: ESACDB.systemOperation(opcode: ESASysOp.partitionFormatESA.rawValue, sequence: 2, length: 0x220, isDataIn: false),
+            payload: Data(fmtPayload)
+        )
 
         let ex2 = try t.sysopDataIn(opcode: 0x83, length: ESAModePageCodec.lunInfoEx2BatchBytes)
         let vols = try ESAModePageCodec.parseLUNInfoEx2([ex2])
         #expect(vols.contains { $0.lunID == 2 && $0.name == "MediaScratch" && $0.uniqueID == 1003 })
 
-        // 3. Rename volume via 0x0d
+        // 4. Rename volume via 0x0d
         let renameVol = ESAModePageCodec.generateSetLUNName(lunID: 2, name: "ScratchRenamed")
         try t.dataOut(cdb: ESACDB.modeSelect10(subPage: 0x0d, payloadLength: UInt16(renameVol.count)), payload: renameVol)
         #expect(engine.snapshotState().volumes.first(where: { $0.lunID == 2 })?.name == "ScratchRenamed")
 
-        // 4. Delete volume via GortControl's 0x80 free-flag byte at +0x0c
-        var delRec = [UInt8](repeating: 0, count: 0x13)
-        delRec[0] = 0x11; delRec[2] = 2; delRec[0x0c] = 0x80
-        let delPage = ESAModePageCodec.generateLUNInfoPage(records: [delRec], subPage: 0x04)
-        try t.dataOut(cdb: ESACDB.modeSelect10(subPage: 0x04, payloadLength: UInt16(delPage.count)), payload: delPage)
+        // 5. Delete volume via 0xea 0x13 deleteLUN
+        var delPayload = [UInt8](repeating: 0, count: 4)
+        Wire.putBE16(&delPayload, 0, uid1)
+        delPayload[2] = 2
+        try t.dataOut(
+            cdb: ESACDB.systemOperation(opcode: ESASysOp.deleteLUN.rawValue, sequence: 3, length: 4, isDataIn: false),
+            payload: Data(delPayload)
+        )
         #expect(!engine.snapshotState().volumes.contains { $0.lunID == 2 })
 
-        // 5. Rename B810i via MODE SELECT 0x05
+        // 6. Rename B810i via MODE SELECT 0x05
         let sysPage = ESAModePageCodec.generateSystemSettings(timestamp: 1_700_000_000, gmtOffsetMinutes: -480, name: "LabB810i")
         try t.dataOut(cdb: ESACDB.modeSelect10(subPage: 0x05, payloadLength: UInt16(sysPage.count)), payload: sysPage)
         let sysAfter = try ESAModePageCodec.parseSystemSettings(try t.modeSense(subPage: 0x05, payloadSize: 0x2a))
         #expect(sysAfter.name == "LabB810i")
         #expect(sysAfter.gmtOffsetMinutes == -480)
 
-        // 6. Set BE16 Dim Level via 0x18 and read back via 0x21
+        // 7. Set BE16 Dim Level via 0x18 (clamped <= 0x3c) and read back via 0x21
         var dimPayload = [UInt8](repeating: 0, count: 2)
         Wire.putBE16(&dimPayload, 0, 4)
         try t.dataOut(cdb: ESACDB.systemOperation(opcode: ESASysOp.setDimLevel.rawValue, sequence: 1, length: 2, isDataIn: false), payload: Data(dimPayload))
         let dimBack = try t.sysopDataIn(opcode: ESASysOp.getDimLevel.rawValue, length: 2)
         #expect(dimBack.withUnsafeBytes { Wire.be16($0.bindMemory(to: UInt8.self), 0) } == 4)
 
-        // 7. Single-Initiator (0x0b) & CHAP (0x0a) round-trip
+        // 8. Single-Initiator (0x0b) & per-LUN CHAP (0x0a): write-only via MODE SELECT, rejected on MODE SENSE
         let siPage = ESAModePageCodec.generateSetSingleInitiator(lunID: 0, enforce: false)
         try t.dataOut(cdb: ESACDB.modeSelect10(subPage: 0x0b, payloadLength: UInt16(siPage.count)), payload: siPage)
-        let siParsed = try ESAModePageCodec.parseSetSingleInitiator(try t.modeSense(subPage: 0x0b, payloadSize: 0x10))
-        #expect(siParsed.first(where: { $0.lunID == 0 })?.enforce == false)
+        #expect(engine.snapshotState().volumes.first(where: { $0.lunID == 0 })?.singleInitiator == false)
+        #expect(throws: ESAError.self) {
+            _ = try t.modeSense(subPage: 0x0b, payloadSize: 0x10)
+        }
 
-        let chapPage = ESAModePageCodec.generateSetCHAP(secret: "SuperSecret123", flag: 1)
+        let chapPage = ESAModePageCodec.generateSetCHAP(lunID: 1, secret: "SuperSecret123")
         try t.dataOut(cdb: ESACDB.modeSelect10(subPage: 0x0a, payloadLength: UInt16(chapPage.count)), payload: chapPage)
-        let chapParsed = try ESAModePageCodec.parseSetCHAP(try t.modeSense(subPage: 0x0a, payloadSize: 0x20))
-        #expect(chapParsed.secret == "SuperSecret123" && chapParsed.flag == 1)
+        #expect(engine.snapshotState().perLunChapSecrets[1] == "SuperSecret123")
+        #expect(throws: ESAError.self) {
+            _ = try t.modeSense(subPage: 0x0a, payloadSize: 0x20)
+        }
 
-        // 8. Event log 0x80 contains real recorded entries
-        let evRaw = try t.modeSense(subPage: 0x80, payloadSize: 0x400)
-        let evParsed = try ESAModePageCodec.parseEventLog(evRaw)
-        #expect(!evParsed.entries.isEmpty)
+        // 9. Legacy 0x80 MODE SENSE Event Log is rejected (FW uses 0xea 0x22 userEventLog)
+        #expect(throws: ESAError.self) {
+            _ = try t.modeSense(subPage: 0x80, payloadSize: 0x400)
+        }
     }
 
     @Test("iSCSI target session: SendTargets discovery, Login, WRITE via R2T, READ back, Logout")
@@ -212,7 +239,7 @@ struct FullSimulatorTests {
         )
         #expect(engine.snapshotState().bays[1].statusByte == 0x03)
 
-        // Low-space warning bitmask (bit 2 = 0x04) + fail bitmask (bit 4 = 0x10) + rebuild (bit 9 = 0x200)
+        // Low-space warning bitmask (bit 2 = 0x04) + fail bitmask (bit 4 = 0x10)
         _ = SimControlHandler.handleHTTP(
             requestData: Data("POST /status/lowspace HTTP/1.1\r\nHost: localhost\r\n\r\n".utf8),
             engine: engine
@@ -232,11 +259,15 @@ struct FullSimulatorTests {
         #expect(statusFail.statusFlags.contains(.badDisk))
     }
 
-    @Test("DDService64d OEM lifecycle: 0x12 createLUN, 0x10 format+label, 0x0e status, 0x13 deleteLUN, 0x22/0x04/0x07 logs, 0x15 mapping, VPD 0x83")
+    @Test("DDService64d OEM lifecycle: 0x12 createLUN, 0x10 BE32 format+label, 0x0e status, 0x13 deleteLUN, 0x22/0x04/0x07 logs, 0x15 identity, VPD 0x83")
     func oemDashboardCompatibility() throws {
         let engine = SimEngine(state: .simulatorPreset())
         let t = LoopbackTransport(engine: engine)
         try t.login()
+
+        // Write sentinel block to LUN 0 beforehand — formatting LUN 2 MUST NOT wipe LUN 0!
+        let lun0Sentinel = [UInt8](repeating: 0x5c, count: 512)
+        engine.diskStore.write(lun: 0, lba: 0, data: lun0Sentinel, capacityBytes: 2_000_000_000_000)
 
         // 1. DDService64d CreateLUN: sysop 0x20 -> uniqueID, then 0xea 0x12 [be64 cap, 0, 0, be16 uid]
         let idRaw = try t.sysopDataIn(opcode: ESASysOp.getNextUniqueLUNID.rawValue, length: 2)
@@ -253,7 +284,7 @@ struct FullSimulatorTests {
         #expect(createdVol?.lunID == 2)
         #expect(createdVol?.maxCapacityBytes == 5_000_000_000_000)
 
-        // 2. Reflected immediately in 0x83 getLUNsInfoEx2 and 0x04 ESALUNInfo and MODE SENSE 0x15
+        // 2. Reflected immediately in 0x83 getLUNsInfoEx2 and MODE SENSE 0x15 (name zeroed per FW 2.0.1)
         let ex2 = try t.sysopDataIn(opcode: ESASysOp.getLUNsInfoEx2.rawValue, length: ESAModePageCodec.lunInfoEx2BatchBytes)
         let vols = try ESAModePageCodec.parseLUNInfoEx2([ex2])
         #expect(vols.contains { $0.lunID == 2 && $0.uniqueID == uid })
@@ -261,11 +292,12 @@ struct FullSimulatorTests {
         #expect(lun15.sense.isEmpty)
         let parsedMap = try ESAModePageCodec.parseLUNMapping(Data(lun15.data))
         #expect(parsedMap.lunID == 2 && parsedMap.index == uid)
+        #expect(parsedMap.name.isEmpty)
 
-        // 3. DoPartitionFormatLUN: 0xea 0x10 wipes + labels, 0xea 0x0e returns 0 (complete)
+        // 3. DoPartitionFormatLUN: 0xea 0x10 BE32 [0..3]=lunID, [4..7]=op (1=format), label @ +0x0c
         var fmtPayload = [UInt8](repeating: 0, count: 0x220)
-        fmtPayload[0] = 2
-        fmtPayload[4] = 1
+        Wire.putBE32(&fmtPayload, 0, 2)
+        Wire.putBE32(&fmtPayload, 4, 1)
         let label = Array("OEMVolume".utf8)
         fmtPayload.replaceSubrange(0x0c..<(0x0c + label.count), with: label)
         try t.dataOut(
@@ -273,6 +305,7 @@ struct FullSimulatorTests {
             payload: Data(fmtPayload)
         )
         #expect(engine.snapshotState().volumes.first(where: { $0.lunID == 2 })?.name == "OEMVolume")
+        #expect(engine.diskStore.read(lun: 0, lba: 0, blocks: 1, capacityBytes: 2_000_000_000_000) == lun0Sentinel)
         let fmtStat = try t.sysopDataIn(opcode: ESASysOp.formatStatusQuery.rawValue, length: 4)
         #expect(Array(fmtStat) == [0, 0, 0, 0])
 

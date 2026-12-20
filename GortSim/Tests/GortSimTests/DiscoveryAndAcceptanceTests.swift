@@ -31,7 +31,6 @@ private func fromHex(_ s: String) -> Data {
     return Data(out)
 }
 
-// Live capture of the 310-byte discovery packet (real_192.168.2.3.bin).
 // Live capture of the 310-byte discovery packet (real_192.168.2.3.bin),
 // machine-generated from the file with `xxd -p` (620 hex chars = 310 bytes).
 private let realDiscoveryHex =
@@ -88,9 +87,6 @@ struct DiscoveryTests {
         var state = SimDeviceState()
         state.localIPs = ["192.168.2.3", "192.168.2.4"]
         var pkt = Array(DiscoveryBuilder.build(state: state))
-        // Regression: the first version of this shift chain treated an `s_addr`
-        // word as an integer IP value and emitted byte-reversed records
-        // (127.0.0.1 → "1.0.0.127"), steering the daemon's dial to a dead IP.
         DiscoveryBuilder.overridePortalIPs(&pkt, ipValue: 0xC0A80269) // 192.168.2.105
         #expect(Array(pkt[0x11a...0x11f]) == [0xc0, 0xa8, 0x02, 0x69, 0x13, 0x89]) // rec0 + port
         #expect(Array(pkt[0x120...0x125]) == [0xc0, 0xa8, 0x02, 0x69, 0x13, 0x89]) // rec1 + port
@@ -181,7 +177,7 @@ struct AcceptanceTests {
         let cfg = try ESAModePageCodec.parseConfigurationInfo(
             try t.modeSense(subPage: 0x01, payloadSize: 0x1c))
         #expect(cfg.maxSlotCount == 8)
-        #expect(cfg.maxLUNCount == 0x0b)
+        #expect(cfg.maxLUNCount == 0) // (uchar)0x100 = 0x00 on FW 2.0.1 wire
 
         let fw = try ESAModePageCodec.parseFirmwareInfo(
             try t.modeSense(subPage: 0x08, payloadSize: 0x13a))
@@ -202,17 +198,27 @@ struct AcceptanceTests {
 
         let cap = try ESAModePageCodec.parseCapacityInfo(
             try t.modeSense(subPage: 0x02, payloadSize: 0x48))
-        #expect(cap.totalProtected == 71_600_000_000_000)
+        #expect(cap.totalProtected == 56_000_000_000_000) // N-1 BeyondRAID (7 x 8 TB)
         #expect(cap.usedProtected == 30_000_000_000_000)
 
         _ = try ESAModePageCodec.parseOptions(
             try t.modeSense(subPage: 0x30, payloadSize: 0x0d))
 
+        // 0x31 GetOptions2 zeros [0x0e..0x29] on FW 2.0.1 (network lives in 0x32)
         let opt2Raw = try t.modeSense(subPage: 0x31, payloadSize: 0x200)
-        #expect(opt2Raw.count == 0x200) // ESAOptions2::calculateModePageSize == 0x200
+        #expect(opt2Raw.count == 0x200)
         let opt2 = try ESAModePageCodec.parseOptions2(opt2Raw)
-        #expect(opt2.port1IPAddress == "192.168.2.3")
-        #expect(opt2.port2IPAddress == "192.168.2.4")
+        #expect(opt2.port1IPAddress == "0.0.0.0")
+        #expect(opt2.port2IPAddress == "0.0.0.0")
+
+        // 0x11 GetDiskPackInfo & 0x38 GetControllerInfo & 0x82 no-op
+        let dp = try t.modeSense(subPage: 0x11, payloadSize: 0x1cd)
+        #expect(dp.count == 0x1cd)
+        let ctrl = try t.modeSense(subPage: 0x38, payloadSize: 0x55)
+        #expect(ctrl.count == 0x55)
+        #expect(Array(ctrl[0..<9]) == [0x7a, 0x38, 0x00, 0x51, 0x55, 0x00, 0x01, 0x00, 0x01])
+        let noop82 = try t.modeSense(subPage: 0x82, payloadSize: 0x10)
+        #expect(noop82.isEmpty)
 
         // bays: 0x35 preferred (client tries it first)
         let slot2 = try ESAModePageCodec.parseSlotInfo2(
@@ -220,22 +226,21 @@ struct AcceptanceTests {
         #expect(slot2.count == 8)
         #expect(slot2[0].slotID == 0)
         #expect(slot2[0].physicalCapacity == 8_000_000_000_000)
-        // OEM rotational code 36 → Dashboard renders 7200 RPM (code × 200)
         #expect(slot2[0].rotationalSpeedCode == 36)
         #expect(slot2[0].rotationalSpeedText == "7200 RPM")
-        // and the 0x03 fallback also parses (OEM 0x48 stride, request within
-        // ESASlotInfo::getMaximumModePageSize = 0x360: 5 + 8×0x48 = 0x245)
         let slot1 = try ESAModePageCodec.parseSlotInfo(
             try t.modeSense(subPage: 0x03, payloadSize: 0x245))
         #expect(slot1.count == 8)
         #expect(slot1[1].physicalCapacity == 8_000_000_000_000)
         #expect(slot1[1].model == "ST8000NM0005")
 
-        // volumes: 0x04 page + 0x83 LUNInfoEx2 (authoritative)
+        // volumes: 0x04 returns fixed 0x9d slot-0 pool aggregate, 0x83 is authoritative per-LUN
         let lunPage = try ESAModePageCodec.parseLUNInfo(
             try t.modeSense(subPage: 0x04, payloadSize: 0x135))
         #expect(lunPage.count == 1)
         #expect(lunPage[0].lunID == 0)
+        #expect(lunPage[0].maxCapacityBytes == 56_000_000_000_000)
+        #expect(lunPage[0].usedCapacityBytes == 0)
 
         let ex2 = try t.sysopDataIn(opcode: 0x83, length: ESAModePageCodec.lunInfoEx2BatchBytes)
         let ex2Vols = try ESAModePageCodec.parseLUNInfoEx2([ex2])
@@ -270,41 +275,64 @@ struct AcceptanceTests {
         #expect(sysInfo.uptimeSeconds == 59_331)
         let perf = try ESAModePageCodec.parseSystemPerformance(
             try t.modeSense(subPage: 0x34, payloadSize: 0x1c))
-        #expect(perf.metricCount == 512) // live wire bytes 02 00, BE-read (matches device + DDService64d)
+        #expect(perf.metricCount == 512)
     }
 
-    @Test("Volume lifecycle: MODE SELECT add → visible in 0x04 + 0x83 + capacity; delete → gone")
+    @Test("Volume lifecycle: 0x55 0x04 rejected; 0xea 0x20/0x12/0x10/0x55 0x0d/0xea 0x13 updates 0x83")
     func volumeLifecycle() throws {
         let engine = SimEngine()
         let t = LoopbackTransport(engine: engine)
         try t.login()
 
-        // add LUN 2 @ 4 TB (1-record 0x13 write page)
-        var page = [UInt8](repeating: 0, count: 0x13)
-        page[0] = 0x11
-        page[1] = 0x00
-        page[2] = 2
-        Wire.putBE64(&page, 3, 4_000_000_000_000)
-        try t.dataOut(cdb: ESACDB.modeSelect10(subPage: 0x04, payloadLength: 0x13), payload: Data(page))
+        // Broken legacy MODE SELECT 0x04 must fail with CHECK CONDITION 0x05/0x24
+        var legacyPage = [UInt8](repeating: 0, count: 0x13)
+        legacyPage[0] = 0x11; legacyPage[2] = 2
+        Wire.putBE64(&legacyPage, 3, 4_000_000_000_000)
+        #expect(throws: ESAError.self) {
+            try t.dataOut(cdb: ESACDB.modeSelect10(subPage: 0x04, payloadLength: 0x13), payload: Data(legacyPage))
+        }
 
-        let luns = try ESAModePageCodec.parseLUNInfo(
-            try t.modeSense(subPage: 0x04, payloadSize: 0x135))
-        #expect(luns.count == 2)
-        #expect(luns.contains { $0.lunID == 2 && $0.maxCapacityBytes == 4_000_000_000_000 })
+        // FW 2.0.1 lifecycle: 0xea 0x20 -> 0xea 0x12 (ignores payload[8]) -> 0xea 0x10 (BE32) -> 0x55 0x0d
+        let uidRaw = try t.sysopDataIn(opcode: ESASysOp.getNextUniqueLUNID.rawValue, length: 2)
+        let uid = uidRaw.withUnsafeBytes { Wire.be16($0.bindMemory(to: UInt8.self), 0) }
+        var createPayload = [UInt8](repeating: 0, count: 12)
+        Wire.putBE64(&createPayload, 0, 4_000_000_000_000)
+        createPayload[8] = 5 // ignored by firmware; lowest free is LUN 1
+        Wire.putBE16(&createPayload, 10, uid)
+        try t.dataOut(
+            cdb: ESACDB.systemOperation(opcode: ESASysOp.createLUN.rawValue, sequence: 1, length: 12, isDataIn: false),
+            payload: Data(createPayload)
+        )
 
-        let cap = try ESAModePageCodec.parseCapacityInfo(
-            try t.modeSense(subPage: 0x02, payloadSize: 0x48))
-        #expect(cap.totalProtected == 75_600_000_000_000) // 71.6 + 4 TB
+        var fmtPayload = [UInt8](repeating: 0, count: 0x220)
+        Wire.putBE32(&fmtPayload, 0, 1) // BE32 lunID
+        Wire.putBE32(&fmtPayload, 4, 1) // op = format
+        let lbl = Array("NewVol".utf8)
+        fmtPayload.replaceSubrange(0x0c..<(0x0c + lbl.count), with: lbl)
+        try t.dataOut(
+            cdb: ESACDB.systemOperation(opcode: ESASysOp.partitionFormatESA.rawValue, sequence: 2, length: 0x220, isDataIn: false),
+            payload: Data(fmtPayload)
+        )
 
-        // delete LUN 2 (all-zero-cap record)
-        var del = [UInt8](repeating: 0, count: 0x13)
-        del[0] = 0x11
-        del[1] = 0x00
-        del[2] = 2
-        try t.dataOut(cdb: ESACDB.modeSelect10(subPage: 0x04, payloadLength: 0x13), payload: Data(del))
+        let renamePage = ESAModePageCodec.generateSetLUNName(lunID: 1, name: "RenamedVol")
+        try t.dataOut(cdb: ESACDB.modeSelect10(subPage: 0x0d, payloadLength: UInt16(renamePage.count)), payload: renamePage)
 
-        let after = try ESAModePageCodec.parseLUNInfo(
-            try t.modeSense(subPage: 0x04, payloadSize: 0x135))
+        let ex2 = try t.sysopDataIn(opcode: ESASysOp.getLUNsInfoEx2.rawValue, length: ESAModePageCodec.lunInfoEx2BatchBytes)
+        let vols = try ESAModePageCodec.parseLUNInfoEx2([ex2])
+        #expect(vols.count == 2)
+        #expect(vols.contains { $0.lunID == 1 && $0.name == "RenamedVol" && $0.maxCapacityBytes == 4_000_000_000_000 })
+
+        // Delete LUN 1 via 0xea 0x13
+        var delPayload = [UInt8](repeating: 0, count: 4)
+        Wire.putBE16(&delPayload, 0, uid)
+        delPayload[2] = 1
+        try t.dataOut(
+            cdb: ESACDB.systemOperation(opcode: ESASysOp.deleteLUN.rawValue, sequence: 3, length: 4, isDataIn: false),
+            payload: Data(delPayload)
+        )
+
+        let ex2After = try t.sysopDataIn(opcode: ESASysOp.getLUNsInfoEx2.rawValue, length: ESAModePageCodec.lunInfoEx2BatchBytes)
+        let after = try ESAModePageCodec.parseLUNInfoEx2([ex2After])
         #expect(after.count == 1)
         #expect(after[0].lunID == 0)
     }
@@ -361,8 +389,7 @@ struct AcceptanceTests {
         let v1 = try ESAModePageCodec.parseLUNInfoEx2([b1])
         #expect(v1.map(\.lunID) == [4, 5])
 
-        // Start past the last LUN: empty final batch (what live firmware returns
-        // when a client pages from an out-of-range start).
+        // Start past the last LUN: empty final batch
         let b2 = try t.sysopDataIn(opcode: 0x83, length: ESAModePageCodec.lunInfoEx2BatchBytes, subParam: 99)
         #expect(b2[2] & 1 == 1)
         #expect(try ESAModePageCodec.parseLUNInfoEx2([b2]).isEmpty)

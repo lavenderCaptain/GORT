@@ -93,6 +93,8 @@ public struct ESAProtocolVersionPage: Equatable, Sendable {
 public struct ESAConfigurationPage: Equatable, Sendable {
     public let maxSlotCount: UInt8
     public let maxLUNCount: UInt8
+    /// Wire byte `[6]` uses `0x00` to represent 256 (`0x100` in FW `SystemManager+0x1c4`).
+    public var effectiveMaxLUNCount: Int { maxLUNCount == 0 ? 256 : Int(maxLUNCount) }
     public let maxLUNSize: UInt64
     public let demoMode: UInt32
     public let scaleFactor: UInt32
@@ -1395,6 +1397,38 @@ public enum ESAModePageCodec {
         }
     }
 
+    public static func generateNetworkInterfaces(_ interfaces: [ESANetworkInterfaceInfo]) -> Data {
+        let total = 0x148
+        var buf = [UInt8](repeating: 0, count: total)
+        buf[0] = ESACDB.modePageCode
+        buf[1] = ESASubPage.networkInterfaces.rawValue
+        Wire.putBE16(&buf, 2, UInt16(total - 4))
+        let activeCount = interfaces.prefix(4).filter { !$0.ipAddress.isEmpty && $0.ipAddress != "0.0.0.0" }.count
+        Wire.putBE32(&buf, 4, UInt32(max(1, min(4, activeCount))))
+        func putIP(_ s: String, _ off: Int) {
+            let parts = s.split(separator: ".").compactMap { UInt8($0) }
+            guard parts.count == 4 else { return }
+            buf.replaceSubrange(off..<(off + 4), with: parts)
+        }
+        for idx in 0..<4 {
+            let base = 0x08 + idx * 0x50
+            guard idx < interfaces.count else { continue }
+            let item = interfaces[idx]
+            let active = !item.ipAddress.isEmpty && item.ipAddress != "0.0.0.0"
+            Wire.putBE32(&buf, base + 0x00, active ? 3 : 0)
+            Wire.putBE32(&buf, base + 0x04, active ? UInt32(idx + 1) : 0)
+            putIP(item.ipAddress, base + 0x08)
+            putIP(item.subnetMask, base + 0x0c)
+            putIP(item.gateway, base + 0x10)
+            Wire.putBE32(&buf, base + 0x1c, active ? max(1500, min(9000, item.mtu)) : 0)
+            let lbl = Array(item.macOrName.utf8.prefix(0x1f))
+            if !lbl.isEmpty {
+                buf.replaceSubrange((base + 0x20)..<(base + 0x20 + lbl.count), with: lbl)
+            }
+        }
+        return Data(buf)
+    }
+
     // MARK: 0x12 / 0x14 ESAiSCSIAdmin (generate @ 0x1000a12d6, parse @ 0x1000a1246)
 
     public static func generateISCSIAdmin(
@@ -1429,7 +1463,11 @@ public enum ESAModePageCodec {
         return (strA, strB)
     }
 
-    // MARK: 0x0a ESASetCHAP (generate @ 0x1000a166a, parse @ 0x1000a1602)
+    // MARK: 0x0a ESASetCHAP (generate @ 0x1000a166a, parse @ 0x1000a1602; [5]=lunID on B810i fw 2.0.1)
+
+    public static func generateSetCHAP(lunID: UInt8, secret: String) -> Data {
+        generateSetCHAP(secret: secret, flag: lunID)
+    }
 
     public static func generateSetCHAP(secret: String, flag: UInt8 = 1) -> Data {
         let total = 0x20
@@ -1491,7 +1529,7 @@ public enum ESAModePageCodec {
     //     [0x000]      LUN id (first byte — the pager resumes from this + 1)
     //     [0x003..0x04] BE16 unique LUN id
     //     [0x005..]    IQN target name (ASCII, NUL-terminated)
-    //     [0x035..]    volume name (UTF-16LE, NUL-terminated; absent = never named)
+    //     [0x086..]    volume name (UTF-16LE, NUL-terminated; absent = never named)
     //     [0x108]      flags (bit2 = single-initiator on version >= 2 firmware)
     //     [0x109..0x110] BE64 provisioned max capacity (exact TiB multiples live)
     //     [0x111..0x118] BE64 used capacity (all-ones = not reported on fw 2.0.1)
@@ -1555,7 +1593,7 @@ public enum ESAModePageCodec {
                     if seenIDs.contains(lunID) { continue }
                     seenIDs.insert(lunID)
                     let uniqueID = Wire.be16(b, base + 3)
-                    let iqn = Wire.cString(b, base + 5, maxLength: 0x7f)
+                    let iqn = Wire.cString(b, base + 5, maxLength: 0x80)
                     // Connected initiators: one 0xe0-wide ASCII IQN block per initiator at
                     // base+0x11d, then (when version >= 2) a packed array of 4-byte IP octets.
                     var initiators: [String] = []
@@ -1569,21 +1607,35 @@ public enum ESAModePageCodec {
                             initiators.append(name)
                         }
                     }
-                    // Volume name: UTF-16LE run in the name window (offset varies per record;
-                    // absent in unnamed batches). Scan for the first low-byte/zero high-byte pair.
+                    // Volume name: fixed UTF-16LE window at +0x86..<+0x106 on FW 2.0.1
+                    // (or +0x87 on some live B810i records; IQN occupies +0x05..<+0x86).
+                    // Check the fixed slot first so 1-char and non-ASCII names round-trip cleanly,
+                    // then fall back to scanning from +0x35 for legacy fixtures.
                     var name = ""
-                    let nameEnd = base + 0x107
-                    var j = base + 0x35
-                    while j + 3 < nameEnd, !(b[j] != 0 && b[j + 1] == 0 && b[j + 2] != 0 && b[j + 3] == 0) {
-                        j += 1
-                    }
-                    if j + 3 < nameEnd {
+                    let nameEnd = base + 0x106
+                    if !(b[base + 0x86] == 0 && b[base + 0x87] == 0) {
                         var units: [UInt16] = []
-                        while j + 1 < nameEnd, !(b[j] == 0 && b[j + 1] == 0) {
-                            units.append(UInt16(b[j]) | (UInt16(b[j + 1]) << 8))
-                            j += 2
+                        var k = (b[base + 0x86] == 0 && b[base + 0x87] != 0 && b[base + 0x88] == 0)
+                            ? (base + 0x87)
+                            : (base + 0x86)
+                        while k + 1 < nameEnd, !(b[k] == 0 && b[k + 1] == 0) {
+                            units.append(UInt16(b[k]) | (UInt16(b[k + 1]) << 8))
+                            k += 2
                         }
                         name = String(decoding: units, as: UTF16.self)
+                    } else {
+                        var j = base + 0x35
+                        while j + 3 < nameEnd, !(b[j] != 0 && b[j + 1] == 0 && b[j + 2] != 0 && b[j + 3] == 0) {
+                            j += 1
+                        }
+                        if j + 3 < nameEnd {
+                            var units: [UInt16] = []
+                            while j + 1 < nameEnd, !(b[j] == 0 && b[j + 1] == 0) {
+                                units.append(UInt16(b[j]) | (UInt16(b[j + 1]) << 8))
+                                j += 2
+                            }
+                            name = String(decoding: units, as: UTF16.self)
+                        }
                     }
                     // Capacity fields (both BE64, byte-swapped by HToN in OEM):
                     //   +0x109 = provisioned max capacity — live values are exact
@@ -1615,7 +1667,7 @@ public enum ESAModePageCodec {
     }
 
     /// Generates one 0x83 batch exactly as B810i fw 2.0.1 serves it: 3-byte header +
-    /// N x 0x11d fixed records (IQN ASCII at +5, UTF-16LE name at +0x35,
+    /// N x 0x11d fixed records (IQN ASCII at +5, UTF-16LE name at +0x86,
     /// provisioned BE64 at +0x109, used BE64 at +0x111). Pass nil capacities to
     /// emit the all-ones sentinel the live unit carries at +0x111 (used) — and,
     /// hypothetically, at +0x109 (provisioned) on units that don't report it.
@@ -1632,13 +1684,13 @@ public enum ESAModePageCodec {
             let base = 3 + i * 0x11d
             out[base] = rec.lunID
             Wire.putBE16(&out, base + 3, rec.uniqueID)
-            let iqnBytes = Array(rec.iqn.utf8.prefix(0x7f))
+            let iqnBytes = Array(rec.iqn.utf8.prefix(0x80))
             out.replaceSubrange((base + 5)..<(base + 5 + iqnBytes.count), with: iqnBytes)
-            let nameBytes = Array(rec.name.utf16.prefix(0x68))
+            let nameBytes = Array(rec.name.utf16.prefix(0x40))
             if !nameBytes.isEmpty {
                 for (j, unit) in nameBytes.enumerated() {
-                    out[base + 0x35 + j * 2] = UInt8(unit & 0xFF)
-                    out[base + 0x36 + j * 2] = UInt8(unit >> 8)
+                    out[base + 0x86 + j * 2] = UInt8(unit & 0xFF)
+                    out[base + 0x87 + j * 2] = UInt8(unit >> 8)
                 }
             }
             Wire.putBE64(&out, base + 0x109, rec.maxBytes ?? UInt64.max) // provisioned; nil = sentinel
@@ -1648,10 +1700,10 @@ public enum ESAModePageCodec {
         return Data(out)
     }
 
-    // MARK: 0x0b ESASetSingleInitiator (generate @ ESASetSingleInitiator::parse @ 0x1000a177a,
+    // MARK: 0x0b ESASetSingleInitiator (parse @ 0x1000a177a, generate @ 0x1000a17b4,
     //        calculateModePageSize @ 0x1000a17fc → 0x10). Per-LUN host access mode.
-    //        Page layout: [0]=0x7a [1]=0x0b [2..3]=BE16(len) [4]=count
-    //        then per entry (stride 2): [5+2i]=lunID  [6+2i]=enforceSingleInitiator (1=single, 0=multi-host)
+    //        Page layout: [0]=0x7a [1]=0x0b [2..3]=BE16(len) [4]=version (0x01)
+    //                     [5]=lunID [6]=enforceSingleInitiator (1=single, 0=multi-host)
 
     public static func generateSetSingleInitiator(lunID: UInt8, enforce: Bool) -> Data {
         // calculateModePageSize returns 0x10; one entry.
@@ -1670,19 +1722,15 @@ public enum ESAModePageCodec {
         let page = extractModePageSlice(raw)
         return try page.withUnsafeBytes { rawBuf in
             let b = rawBuf.bindMemory(to: UInt8.self)
-            try validateHeader(b, expectedSubPage: 0x0b, minLength: 6, context: "ESASetSingleInitiator")
-            let count = Int(b[4])
-            var out: [(lunID: UInt8, enforce: Bool)] = []
-            for i in 0..<count {
-                let base = 5 + i * 2
-                guard base + 2 <= b.count else { break }
-                out.append((b[base], b[base + 1] != 0))
+            try validateHeader(b, expectedSubPage: 0x0b, minLength: 7, context: "ESASetSingleInitiator")
+            guard b[4] == 0x01 else {
+                throw ESAError.invalidHeader(pageCode: b[0], subPage: b[1], expectedSubPage: 0x0b)
             }
-            return out
+            return [(b[5], b[6] != 0)]
         }
     }
 
-    // MARK: 0x0c ESASetUsedCapacity (generate @ 0x1000a18c2) — updates physical blue capacity LEDs
+    // MARK: 0x0c ESASetUsedCapacity (generate @ 0x1000a18c2; [off+3..off+10] = BE64 usedBytes) — updates physical blue capacity LEDs
 
     public static func generateSetUsedCapacity(_ entries: [UsedCapacityEntry]) -> Data {
         let total = max(8, 6 + entries.count * 0x0b)

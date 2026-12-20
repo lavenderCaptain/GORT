@@ -44,6 +44,20 @@ func recvExact(_ fd: Int32, _ count: Int) throws -> Data {
     return Data(out)
 }
 
+func waitReadableUnlessRebooted(_ fd: Int32, generation: UInt64, engine: SimEngine) -> Bool {
+    while true {
+        if engine.rebootGeneration != generation { return false }
+        var pfd = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
+        let rc = poll(&pfd, 1, 500)
+        if rc > 0 {
+            return engine.rebootGeneration == generation
+        }
+        if rc < 0 && errno != EINTR {
+            return false
+        }
+    }
+}
+
 @discardableResult
 func sendAll(_ fd: Int32, _ data: Data) -> Bool {
     var sent = 0
@@ -136,6 +150,7 @@ final class MgmtServer: @unchecked Sendable {
 
     private func handle(_ fd: Int32, peer: String) {
         defer { close(fd) }
+        let startGen = engine.rebootGeneration
         do {
             let hdr = try recvExact(fd, GortProtocol.headerSize)
             guard Array(hdr.prefix(8)) == GortProtocol.magic, hdr[8] == 0x00 else {
@@ -152,7 +167,7 @@ final class MgmtServer: @unchecked Sendable {
             guard sendAll(fd, resp), resp[10] == 0x00 else { return }
         } catch { return }
 
-        while true {
+        while waitReadableUnlessRebooted(fd, generation: startGen, engine: engine) {
             do {
                 let hdr = try recvExact(fd, GortProtocol.headerSize)
                 guard Array(hdr.prefix(8)) == GortProtocol.magic else { break }
@@ -165,6 +180,10 @@ final class MgmtServer: @unchecked Sendable {
                 }
                 let resp = engine.handleCdb(header: hdr, payload: payload)
                 if !sendAll(fd, resp) { break }
+                if engine.rebootGeneration != startGen {
+                    NSLog("mgmt: controller rebooted, dropping session from %@", peer)
+                    break
+                }
             } catch { break }
         }
     }
@@ -198,6 +217,7 @@ final class HeartbeatServer: @unchecked Sendable {
 
     private func handle(_ fd: Int32) {
         defer { close(fd) }
+        let startGen = engine.rebootGeneration
         do {
             let hdr = try recvExact(fd, GortProtocol.headerSize)
             guard Array(hdr.prefix(8)) == GortProtocol.magic, hdr[8] == 0x00 else {
@@ -217,8 +237,11 @@ final class HeartbeatServer: @unchecked Sendable {
         } catch { return }
 
         let beat = GortResponse.heartbeat()
-        while sendAll(fd, beat) {
-            Thread.sleep(forTimeInterval: 5.0)
+        while engine.rebootGeneration == startGen && sendAll(fd, beat) {
+            for _ in 0..<10 {
+                if engine.rebootGeneration != startGen { return }
+                Thread.sleep(forTimeInterval: 0.5)
+            }
         }
     }
 }
@@ -251,6 +274,7 @@ final class ISCSIServer: @unchecked Sendable {
     }
 
     private func handle(_ fd: Int32, peer: String) {
+        let startGen = engine.rebootGeneration
         let localIP = localIPString(fd) ?? engine.snapshotState().localIPs.first ?? "127.0.0.1"
         let session = ISCSISessionHandler(engine: engine, portalAddress: localIP, peerIP: peer)
         defer {
@@ -259,7 +283,7 @@ final class ISCSIServer: @unchecked Sendable {
         }
         NSLog("iscsi: accepted connection from %@", peer)
 
-        while true {
+        while waitReadableUnlessRebooted(fd, generation: startGen, engine: engine) {
             do {
                 let bhsData = try recvExact(fd, 48)
                 let bhs = Array(bhsData)
@@ -278,7 +302,7 @@ final class ISCSIServer: @unchecked Sendable {
                 for r in responses {
                     if !sendAll(fd, r.serialize()) { return }
                 }
-                if shouldClose { return }
+                if shouldClose || engine.rebootGeneration != startGen { return }
             } catch {
                 break
             }

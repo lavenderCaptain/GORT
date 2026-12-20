@@ -91,7 +91,7 @@ struct RoundTripTests {
         #expect(resp[10] == 0x04)
     }
 
-    @Test("MODE SENSE(10) sub-page 0x04 (LUN): opcode 0x83, GOOD, parses to 1 volume")
+    @Test("MODE SENSE(10) sub-page 0x04 (GetLunInfo): fixed 0x9d array aggregate slot 0")
     func modeSenseLUN() throws {
         let cdb = ESACDB.modeSense10(subPage: 0x04, allocationLength: 256)
         let hdr = GortProtocol.makeDataInRequest(cdb: cdb, expectedDataLength: 256)
@@ -101,13 +101,15 @@ struct RoundTripTests {
         let total = be32(resp, 0x0f)
         let dataLen = Int(total) - Int(be32(resp, 0x1b))
         let data = Data(resp[47..<(47 + dataLen)])
+        #expect(data.count == 0x9d)
         let luns = try ESAModePageCodec.parseLUNInfo(data)
         #expect(luns.count == 1)
         #expect(luns[0].lunID == 0)
-        #expect(luns[0].maxCapacityBytes == 71_600_000_000_000)
+        #expect(luns[0].maxCapacityBytes == 56_000_000_000_000) // N-1 BeyondRAID pool protected capacity
+        #expect(luns[0].usedCapacityBytes == 0)
     }
 
-    @Test("MODE SENSE(10) sub-page 0x01 (config) round-trips through parseConfigurationInfo")
+    @Test("MODE SENSE(10) sub-page 0x01 (GetConfigInfo): wire byte [6]=0x00 (256 LUNs)")
     func modeSenseConfig() throws {
         let cdb = ESACDB.modeSense10(subPage: 0x01, allocationLength: 256)
         let hdr = GortProtocol.makeDataInRequest(cdb: cdb, expectedDataLength: 256)
@@ -115,7 +117,7 @@ struct RoundTripTests {
         let data = Data(resp[47...])
         let cfg = try ESAModePageCodec.parseConfigurationInfo(data)
         #expect(cfg.maxSlotCount == 8)
-        #expect(cfg.maxLUNCount == 0x0b)
+        #expect(cfg.maxLUNCount == 0) // (uchar)0x100 = 0x00 on wire for 256 LUNs
         #expect(cfg.maxLUNSize == 71_600_000_000_000)
     }
 
@@ -153,25 +155,38 @@ struct RoundTripTests {
         #expect(Wire.be16(UnsafeBufferPointer(start: data, count: data.count), 0) == 15)
     }
 
-    @Test("MODE SELECT(10) sub-page 0x04 adds a volume, then LUN page shows it")
-    func modeSelectAddVolume() throws {
-        // 1-record LUN v1 write page: 0x11,0x00,lunID,be64 maxCap,be64 usedCap
+    @Test("MODE SELECT(10) sub-page 0x04 fails (0x11 / 0x05 0x24); 0xea 0x12 createLUN adds volume in 0x83")
+    func modeSelect04RejectedAndCreateLUNSucceeds() throws {
+        // FW 2.0.1 HAManager::modeSelect returns 0x11 (CHECK CONDITION 0x05/0x24) for 0x04.
         var page = [UInt8](repeating: 0, count: 0x13)
         page[0] = 0x11
         page[1] = 0x00
         page[2] = 2
         Wire.putBE64(&page, 3, 4_000_000_000_000)
-        let cdb = ESACDB.modeSelect10(subPage: 0x04, payloadLength: 0x13)
-        let hdr = GortProtocol.makeDataOutRequest(cdb: cdb, payload: Data(page))
-        let resp = Array(engine.handleCdb(header: hdr, payload: Data(page)))
+        let badCdb = ESACDB.modeSelect10(subPage: 0x04, payloadLength: 0x13)
+        let badHdr = GortProtocol.makeDataOutRequest(cdb: badCdb, payload: Data(page))
+        let badResp = Array(engine.handleCdb(header: badHdr, payload: Data(page)))
+        #expect(badResp[11] == 0x02) // CHECK CONDITION
+        #expect(badResp[47 + 2] == 0x05 && badResp[47 + 0x0c] == 0x24)
+        #expect(!engine.snapshotState().volumes.contains { $0.lunID == 2 })
+
+        // Real firmware path: 0xea 0x12 createLUN auto-allocates lowest free LUN slot (LUN 1).
+        var payload = [UInt8](repeating: 0, count: 12)
+        Wire.putBE64(&payload, 0, 4_000_000_000_000)
+        payload[8] = 9 // ignored by FW 2.0.1
+        Wire.putBE16(&payload, 10, 1050)
+        let cdb = ESACDB.systemOperation(opcode: ESASysOp.createLUN.rawValue, sequence: 1, length: 12, isDataIn: false)
+        let hdr = GortProtocol.makeDataOutRequest(cdb: cdb, payload: Data(payload))
+        let resp = Array(engine.handleCdb(header: hdr, payload: Data(payload)))
         #expect(resp[11] == 0x00) // GOOD
-        #expect(engine.state.volumes.contains { $0.lunID == 2 })
-        // verify it now appears in the LUN page
-        let scdb = ESACDB.modeSense10(subPage: 0x04, allocationLength: 256)
-        let shdr = GortProtocol.makeDataInRequest(cdb: scdb, expectedDataLength: 256)
+        #expect(engine.snapshotState().volumes.contains { $0.lunID == 1 && $0.uniqueID == 1050 })
+
+        // Verify via 0xea 0x83 getLUNsInfoEx2
+        let scdb = ESACDB.systemOperation(opcode: ESASysOp.getLUNsInfoEx2.rawValue, sequence: 0, length: UInt16(ESAModePageCodec.lunInfoEx2BatchBytes), isDataIn: true, controlByte: 1)
+        let shdr = GortProtocol.makeDataInRequest(cdb: scdb, expectedDataLength: UInt32(ESAModePageCodec.lunInfoEx2BatchBytes))
         let sresp = Array(engine.handleCdb(header: shdr, payload: Data()))
-        let luns = try ESAModePageCodec.parseLUNInfo(Data(sresp[47...]))
-        #expect(luns.contains { $0.lunID == 2 })
+        let vols = try ESAModePageCodec.parseLUNInfoEx2([Data(sresp[47...])])
+        #expect(vols.contains { $0.lunID == 1 && $0.maxCapacityBytes == 4_000_000_000_000 })
     }
 
     @Test("0xea identify sysop returns GOOD, no data")
@@ -202,30 +217,41 @@ struct RoundTripTests {
     }
 }
 
-/// Own engine: the OEM 0x0f resize mutates every volume's size, so it must not
-/// share state with the round-trip tests above.
+/// Own engine: FW 2.0.1 0xea 0x0f resizeLUNs is array-wide destructive (wipes all volumes,
+/// marks disk pack unformatted, updates maxLUNSize, and reboots).
 struct ResizeLUNsTests {
 
     private let engine = SimEngine()
 
-    @Test("resizeLUNs sysop 0x0f: 4-byte BE32 TiB re-tiles every volume (OEM global resize)")
+    @Test("resizeLUNs sysop 0x0f: 4-byte BE32 TiB wipes array, updates maxLUNSize, and reboots")
     func resizeLUNs() throws {
-        // ESASCSISession::resizeLUNS @ 0x1000a7f78: Data-Out, 4-byte BE32 = TiB.
+        let initialReboot = engine.rebootGeneration
+        engine.diskStore.write(lun: 0, lba: 0, data: [UInt8](repeating: 0xab, count: 512), capacityBytes: 1_000_000_000)
+
         let cdb = ESACDB.systemOperation(opcode: ESASysOp.resizeLUNs.rawValue, sequence: 2, length: 4, isDataIn: false)
         var payload = [UInt8](repeating: 0, count: 4)
         Wire.putBE32(&payload, 0, 2) // 2 TiB
         let hdr = GortProtocol.makeDataOutRequest(cdb: cdb, payload: Data(payload))
         let resp = Array(engine.handleCdb(header: hdr, payload: Data(payload)))
         #expect(resp[11] == 0x00) // GOOD
-        let tiB2: UInt64 = 2 << 40
-        #expect(!engine.state.volumes.isEmpty)
-        #expect(engine.state.volumes.allSatisfy { $0.maxCapacityBytes == tiB2 })
 
-        // The LUN page (MODE SENSE 0x04) must agree with the state.
-        let scdb = ESACDB.modeSense10(subPage: 0x04, allocationLength: 256)
-        let shdr = GortProtocol.makeDataInRequest(cdb: scdb, expectedDataLength: 256)
-        let sresp = Array(engine.handleCdb(header: shdr, payload: Data()))
-        let luns = try ESAModePageCodec.parseLUNInfo(Data(sresp[47...]))
-        #expect(luns.allSatisfy { $0.maxCapacityBytes == tiB2 })
+        let tiB2: UInt64 = 2 << 40
+        let snap = engine.snapshotState()
+        #expect(snap.volumes.isEmpty)
+        #expect(!snap.diskPackFormatted)
+        #expect(snap.maxLUNSize == tiB2)
+        #expect(engine.rebootGeneration == initialReboot + 1)
+        #expect(engine.diskStore.allocatedBytes(lun: 0) == 0)
+
+        // MODE SENSE 0x01 and 0x04 reflect unformatted state
+        let cfgCdb = ESACDB.modeSense10(subPage: 0x01, allocationLength: 256)
+        let cfgResp = Array(engine.handleCdb(header: GortProtocol.makeDataInRequest(cdb: cfgCdb, expectedDataLength: 256), payload: Data()))
+        let cfg = try ESAModePageCodec.parseConfigurationInfo(Data(cfgResp[47...]))
+        #expect(cfg.maxLUNSize == 0)
+
+        let lunCdb = ESACDB.modeSense10(subPage: 0x04, allocationLength: 256)
+        let lunResp = Array(engine.handleCdb(header: GortProtocol.makeDataInRequest(cdb: lunCdb, expectedDataLength: 256), payload: Data()))
+        let luns = try ESAModePageCodec.parseLUNInfo(Data(lunResp[47...]))
+        #expect(luns.isEmpty)
     }
 }

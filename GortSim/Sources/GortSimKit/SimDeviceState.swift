@@ -31,7 +31,7 @@ public struct BayState: Equatable, Sendable, Codable {
     public var statusByte: UInt8
     /// Reported drive temperature in degrees Celsius.
     public var temperatureC: Int
-    /// Accumulated media / I/O error count reported in `0x35`.
+    /// Accumulated media / I/O error count reported in `0x35` and `0x03`.
     public var errorCount: UInt16
     /// `true` for 2.5" SSD tiering cache drives, `false` for 3.5" SATA HDDs.
     public var isSSD: Bool
@@ -80,7 +80,7 @@ public struct BayState: Equatable, Sendable, Codable {
 
 /// Represents one thin-provisioned iSCSI LUN volume hosted by the simulated B810i.
 public struct VolumeState: Equatable, Sendable, Codable {
-    /// 0-based SCSI LUN identifier (`0..<maxLUNCount`).
+    /// 0-based SCSI LUN identifier (`0..<maxLUNCount`, up to 255).
     public var lunID: UInt8
     /// Monotonically allocated 16-bit unique LUN ID returned by sysop `0x20` (`getNextUniqueLUNID`).
     public var uniqueID: UInt16
@@ -88,9 +88,9 @@ public struct VolumeState: Equatable, Sendable, Codable {
     public var name: String
     /// Thin-provisioned virtual maximum capacity in bytes.
     public var maxCapacityBytes: UInt64
-    /// Allocated / written bytes reported in `0x04 ESALUNInfo` and `0x02 ESACapacityInfo`.
+    /// Allocated / written bytes reported in `0x83` and `0x02 ESACapacityInfo`.
     public var usedCapacityBytes: UInt64
-    /// When `true`, enforces single-initiator access (`0x0b ESASetSingleInitiator` / `0x83` bit 2).
+    /// When `true`, enforces single-initiator access (`0x0b ESASetSingleInitiator`).
     public var singleInitiator: Bool
 
     public init(
@@ -150,24 +150,25 @@ public struct SimDeviceState: Equatable, Sendable, Codable {
     public var gateway: String = "192.168.2.1"
     public var mtu: UInt16 = 1500
     public var maxSlotCount: Int = 8          // physical bays
-    public var maxLUNCount: Int = 0x0b        // declared LUN slot count (live observed)
+    public var maxLUNCount: Int = 256         // SystemManager+0x1c4 = 0x100 (wire [6] = 0x00)
     public var maxLUNSize: UInt64 = 71_600_000_000_000 // 71.6 TB
 
     // Storage
     public var bays: [BayState]
     public var volumes: [VolumeState]
+    public var diskPackFormatted: Bool = true
 
     // Discovery info-packet flag word (BE32 at wire offset 0x10d)
     public var infoFlags: UInt32 = 0x04
 
     // Options / Policy / Telemetry
     /// Raw sysop-0x21 value. Real B810i firmware uses the OEM dim scale
-    /// (position 1–10 ↔ raw [1,2,5,7,9,11,15,25,40,59]); default 15 = position 7/10.
+    /// (position 1–10 ↔ raw [1,2,5,7,9,11,15,25,40,59]), clamped <= 0x3c (60).
     public var dimmingLevel: UInt8 = 15
     public var nightMode: Bool = false
     public var nextUniqueLUNID: UInt16 = 1
-    public var yellowThresholdPercent: UInt8 = 0x19 // 25% free (or 85% used in newer UI)
-    public var redThresholdPercent: UInt8 = 0x19
+    public var yellowThresholdPercent: UInt8 = 85
+    public var redThresholdPercent: UInt8 = 95
     public var realtimeDataCheck: Bool = true
     public var scrubType: UInt8 = 0
     public var scrubParam: UInt32 = 0
@@ -180,29 +181,32 @@ public struct SimDeviceState: Equatable, Sendable, Codable {
     public var diskPackStatus: UInt32 = 0
     public var blinkCount: Int = 0
     public var inStandby: Bool = false
+    public var powerOffArmed: Bool = false
 
     // iSCSI Security / Admin
     public var chapEnabled: Bool = false
     public var chapSecret: String = ""
+    public var perLunChapSecrets: [UInt8: String] = [:]
     public var iscsiAdminUser: String = ""
     public var iscsiAdminPassword: String = ""
 
-    // Event log (0x80 ESAEventMessages)
+    // Event log (0xea 0x22)
     public var eventLog: [SimEventEntry] = []
     public var nextEventID: UInt32 = 1
 
-    // Active iSCSI 3260 initiator sessions per LUN — transient runtime state
+    // Transient runtime state (not persisted)
     public var activeInitiators: [UInt8: [SimInitiatorSession]] = [:]
+    public var rebootCount: UInt64 = 0
 
     enum CodingKeys: String, CodingKey {
         case serial, model, firmwareVersion, name, time, gmtOffsetMinutes, bootDate, uptimeBaseSeconds
         case localIPs, subnetMask, gateway, mtu, maxSlotCount, maxLUNCount, maxLUNSize
-        case bays, volumes, infoFlags
+        case bays, volumes, diskPackFormatted, infoFlags
         case dimmingLevel, nightMode, nextUniqueLUNID
         case yellowThresholdPercent, redThresholdPercent, realtimeDataCheck, scrubType, scrubParam
         case spinDownMinutes, dualDiskRedundancy
         case statusFlags, relayoutCount, diskPackStatus, blinkCount, inStandby
-        case chapEnabled, chapSecret, iscsiAdminUser, iscsiAdminPassword
+        case chapEnabled, chapSecret, perLunChapSecrets, iscsiAdminUser, iscsiAdminPassword
         case eventLog, nextEventID
     }
 
@@ -223,6 +227,52 @@ public struct SimDeviceState: Equatable, Sendable, Codable {
                 usedCapacityBytes: 30_000_000_000_000
             )
         ]
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let def = SimDeviceState()
+        serial = try c.decodeIfPresent(String.self, forKey: .serial) ?? def.serial
+        model = try c.decodeIfPresent(String.self, forKey: .model) ?? def.model
+        firmwareVersion = try c.decodeIfPresent(String.self, forKey: .firmwareVersion) ?? def.firmwareVersion
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? def.name
+        time = try c.decodeIfPresent(Date.self, forKey: .time) ?? def.time
+        gmtOffsetMinutes = try c.decodeIfPresent(Int.self, forKey: .gmtOffsetMinutes) ?? def.gmtOffsetMinutes
+        bootDate = try c.decodeIfPresent(Date?.self, forKey: .bootDate) ?? def.bootDate
+        uptimeBaseSeconds = try c.decodeIfPresent(UInt32.self, forKey: .uptimeBaseSeconds) ?? def.uptimeBaseSeconds
+        localIPs = try c.decodeIfPresent([String].self, forKey: .localIPs) ?? def.localIPs
+        subnetMask = try c.decodeIfPresent(String.self, forKey: .subnetMask) ?? def.subnetMask
+        gateway = try c.decodeIfPresent(String.self, forKey: .gateway) ?? def.gateway
+        mtu = try c.decodeIfPresent(UInt16.self, forKey: .mtu) ?? def.mtu
+        maxSlotCount = try c.decodeIfPresent(Int.self, forKey: .maxSlotCount) ?? def.maxSlotCount
+        maxLUNCount = try c.decodeIfPresent(Int.self, forKey: .maxLUNCount) ?? def.maxLUNCount
+        maxLUNSize = try c.decodeIfPresent(UInt64.self, forKey: .maxLUNSize) ?? def.maxLUNSize
+        bays = try c.decodeIfPresent([BayState].self, forKey: .bays) ?? def.bays
+        volumes = try c.decodeIfPresent([VolumeState].self, forKey: .volumes) ?? def.volumes
+        diskPackFormatted = try c.decodeIfPresent(Bool.self, forKey: .diskPackFormatted) ?? def.diskPackFormatted
+        infoFlags = try c.decodeIfPresent(UInt32.self, forKey: .infoFlags) ?? def.infoFlags
+        dimmingLevel = try c.decodeIfPresent(UInt8.self, forKey: .dimmingLevel) ?? def.dimmingLevel
+        nightMode = try c.decodeIfPresent(Bool.self, forKey: .nightMode) ?? def.nightMode
+        nextUniqueLUNID = try c.decodeIfPresent(UInt16.self, forKey: .nextUniqueLUNID) ?? def.nextUniqueLUNID
+        yellowThresholdPercent = try c.decodeIfPresent(UInt8.self, forKey: .yellowThresholdPercent) ?? def.yellowThresholdPercent
+        redThresholdPercent = try c.decodeIfPresent(UInt8.self, forKey: .redThresholdPercent) ?? def.redThresholdPercent
+        realtimeDataCheck = try c.decodeIfPresent(Bool.self, forKey: .realtimeDataCheck) ?? def.realtimeDataCheck
+        scrubType = try c.decodeIfPresent(UInt8.self, forKey: .scrubType) ?? def.scrubType
+        scrubParam = try c.decodeIfPresent(UInt32.self, forKey: .scrubParam) ?? def.scrubParam
+        spinDownMinutes = try c.decodeIfPresent(UInt16.self, forKey: .spinDownMinutes) ?? def.spinDownMinutes
+        dualDiskRedundancy = try c.decodeIfPresent(Bool.self, forKey: .dualDiskRedundancy) ?? def.dualDiskRedundancy
+        statusFlags = try c.decodeIfPresent(UInt32.self, forKey: .statusFlags) ?? def.statusFlags
+        relayoutCount = try c.decodeIfPresent(UInt32.self, forKey: .relayoutCount) ?? def.relayoutCount
+        diskPackStatus = try c.decodeIfPresent(UInt32.self, forKey: .diskPackStatus) ?? def.diskPackStatus
+        blinkCount = try c.decodeIfPresent(Int.self, forKey: .blinkCount) ?? def.blinkCount
+        inStandby = try c.decodeIfPresent(Bool.self, forKey: .inStandby) ?? def.inStandby
+        chapEnabled = try c.decodeIfPresent(Bool.self, forKey: .chapEnabled) ?? def.chapEnabled
+        chapSecret = try c.decodeIfPresent(String.self, forKey: .chapSecret) ?? def.chapSecret
+        perLunChapSecrets = try c.decodeIfPresent([UInt8: String].self, forKey: .perLunChapSecrets) ?? def.perLunChapSecrets
+        iscsiAdminUser = try c.decodeIfPresent(String.self, forKey: .iscsiAdminUser) ?? def.iscsiAdminUser
+        iscsiAdminPassword = try c.decodeIfPresent(String.self, forKey: .iscsiAdminPassword) ?? def.iscsiAdminPassword
+        eventLog = try c.decodeIfPresent([SimEventEntry].self, forKey: .eventLog) ?? def.eventLog
+        nextEventID = try c.decodeIfPresent(UInt32.self, forKey: .nextEventID) ?? def.nextEventID
     }
 
     /// Clearly distinct simulator identity & storage layout for live Dashboard
@@ -313,6 +363,7 @@ public struct SimDeviceState: Equatable, Sendable, Codable {
             usedCapacityBytes: usedCapacityBytes
         ))
         volumes.sort { $0.lunID < $1.lunID }
+        diskPackFormatted = true
         recordEvent(type: 0x01, state: lunID)
         return true
     }
@@ -323,6 +374,7 @@ public struct SimDeviceState: Equatable, Sendable, Codable {
         volumes.removeAll { $0.lunID == lunID }
         if volumes.count != before {
             activeInitiators.removeValue(forKey: lunID)
+            perLunChapSecrets.removeValue(forKey: lunID)
             recordEvent(type: 0x03, state: lunID)
             return true
         }
@@ -349,11 +401,54 @@ public struct SimDeviceState: Equatable, Sendable, Codable {
     }
 
     public mutating func setDimming(_ level: UInt8) {
-        self.dimmingLevel = level
-        recordEvent(type: 0x05, state: level)
+        self.dimmingLevel = min(0x3c, level)
+        recordEvent(type: 0x05, state: self.dimmingLevel)
     }
 
     public mutating func setNightMode(_ on: Bool) { self.nightMode = on }
+
+    /// Firmware `0xea 0x02` (`cleardiskArray` -> `ClearDiskReboot`): deletes FlashConfigData,
+    /// clears all LUNs and host config, leaves an unformatted disk pack, and reboots.
+    public mutating func factoryReset() {
+        name = "B810i"
+        gmtOffsetMinutes = 0
+        bootDate = Date()
+        uptimeBaseSeconds = 0
+        localIPs = ["192.168.2.3", "192.168.2.4"]
+        subnetMask = "255.255.255.0"
+        gateway = "192.168.2.1"
+        mtu = 1500
+        volumes.removeAll()
+        activeInitiators.removeAll()
+        diskPackFormatted = false
+        nextUniqueLUNID = 1
+        dimmingLevel = 15
+        nightMode = false
+        yellowThresholdPercent = 85
+        redThresholdPercent = 95
+        realtimeDataCheck = true
+        scrubType = 0
+        scrubParam = 0
+        spinDownMinutes = 30
+        dualDiskRedundancy = false
+        statusFlags = 0
+        relayoutCount = 0
+        diskPackStatus = 0
+        inStandby = false
+        powerOffArmed = false
+        chapEnabled = false
+        chapSecret = ""
+        perLunChapSecrets.removeAll()
+        iscsiAdminUser = ""
+        iscsiAdminPassword = ""
+        eventLog.removeAll()
+        nextEventID = 1
+        for i in bays.indices {
+            bays[i].statusByte = bays[i].present ? 0x03 : 0x07
+            bays[i].errorCount = 0
+        }
+        rebootCount &+= 1
+    }
 
     public mutating func recordEvent(type: UInt8 = 0x01, state: UInt8 = 0x00) {
         let id = nextEventID

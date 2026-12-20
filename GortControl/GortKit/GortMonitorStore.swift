@@ -1099,13 +1099,7 @@ public final class GortMonitorStore {
                 try await liveTransport.connect()
             }
             guard let client else { return }
-            var next = try await client.pollSnapshot()
-            // If connected to GortSim (DRB810S*), safely enable 0x80 event log + 0x0b overlay.
-            if GortDiscovery.isSimulatorSerial(next.serialNumber),
-               !(await client.fetchEventLogPage) {
-                await client.configure(fetchEventLogPage: true, fetchSingleInitiatorOverlay: true)
-                next = try await client.pollSnapshot()
-            }
+            let next = try await client.pollSnapshot()
             let oldSeverity = previousSeverity
             snapshot = next
             lastError = nil
@@ -1326,21 +1320,36 @@ public final class GortMonitorStore {
     ) async -> Bool {
         guard let client, let current = snapshot else { return false }
         lastError = nil
-        let cur = current.options2
-        let updated = ESAOptions2Page(
-            featureStatesMask: cur.featureStatesMask,
-            spinDownDelayMinutes: cur.spinDownDelayMinutes,
-            port1IPAddress: port1IP ?? cur.port1IPAddress,
-            port1SubnetMask: port1Subnet ?? cur.port1SubnetMask,
-            port1Gateway: port1GW ?? cur.port1Gateway,
-            port1MTU: port1MTU ?? cur.port1MTU,
-            port2IPAddress: port2IP ?? cur.port2IPAddress,
-            port2SubnetMask: port2Subnet ?? cur.port2SubnetMask,
-            port2Gateway: port2GW ?? cur.port2Gateway,
-            port2MTU: port2MTU ?? cur.port2MTU
+        var updatedIfaces = current.networkInterfaces
+        while updatedIfaces.count < 2 {
+            let idx = updatedIfaces.count
+            updatedIfaces.append(ESANetworkInterfaceInfo(
+                id: idx,
+                ipAddress: "0.0.0.0",
+                subnetMask: "255.255.255.0",
+                gateway: "0.0.0.0",
+                mtu: 1500,
+                macOrName: idx == 0 ? "Port 1 (iSCSI / Mgmt)" : "Port 2 (iSCSI Data)"
+            ))
+        }
+        updatedIfaces[0] = ESANetworkInterfaceInfo(
+            id: 0,
+            ipAddress: port1IP ?? updatedIfaces[0].ipAddress,
+            subnetMask: port1Subnet ?? updatedIfaces[0].subnetMask,
+            gateway: port1GW ?? updatedIfaces[0].gateway,
+            mtu: UInt32(port1MTU ?? UInt16(clamping: updatedIfaces[0].mtu)),
+            macOrName: updatedIfaces[0].macOrName
+        )
+        updatedIfaces[1] = ESANetworkInterfaceInfo(
+            id: 1,
+            ipAddress: port2IP ?? updatedIfaces[1].ipAddress,
+            subnetMask: port2Subnet ?? updatedIfaces[1].subnetMask,
+            gateway: port2GW ?? updatedIfaces[1].gateway,
+            mtu: UInt32(port2MTU ?? UInt16(clamping: updatedIfaces[1].mtu)),
+            macOrName: updatedIfaces[1].macOrName
         )
         do {
-            try await client.setOptions2(updated)
+            try await client.updateNetworkInterfaces(updatedIfaces)
             log("Updated network configuration (port IP/subnet/gateway/MTU)", severity: .healthy)
             await refreshNow()
             return true
@@ -1353,17 +1362,21 @@ public final class GortMonitorStore {
 
     // MARK: Volume (LUN) Management
 
-    /// Adds a new thin-provisioned iSCSI volume using the lowest unused LUN id.
+    /// Adds a new thin-provisioned iSCSI volume (firmware assigns the LUN id).
     @discardableResult
     public func addVolume(name: String, maxCapacityBytes: UInt64) async -> Bool {
         guard let client else { return false }
         lastError = nil
+        let maxCount = snapshot?.configuration.effectiveMaxLUNCount ?? 256
+        if (snapshot?.volumes.count ?? 0) >= maxCount {
+            let msg = "Maximum supported volume count (\(maxCount)) reached."
+            lastError = msg
+            log(msg, severity: .warning)
+            return false
+        }
         do {
-            let usedIDs = Set(snapshot?.volumes.map(\.lunID) ?? [])
-            let maxCount = Int(snapshot?.configuration.maxLUNCount ?? 11)
-            let lunID = UInt8((0..<max(maxCount, 16)).first { !usedIDs.contains(UInt8($0)) } ?? usedIDs.count)
-            try await client.addVolume(name: name, maxCapacityBytes: maxCapacityBytes, nextLunID: lunID)
-            log("Added volume '\(name)' (LUN \(lunID), \(GortFormat.bytes(maxCapacityBytes)))", severity: .healthy)
+            let assignedLUN = try await client.addVolume(name: name, maxCapacityBytes: maxCapacityBytes)
+            log("Added volume '\(name)' (LUN \(assignedLUN), \(GortFormat.bytes(maxCapacityBytes)))", severity: .healthy)
             await refreshNow()
             return true
         } catch {
@@ -1381,25 +1394,6 @@ public final class GortMonitorStore {
         do {
             try await client.renameVolume(lunID, to: newName)
             log("Renamed LUN \(lunID) to '\(newName)'", severity: .healthy)
-            await refreshNow()
-            return true
-        } catch {
-            lastError = error.localizedDescription
-            log(error.localizedDescription, severity: .warning)
-            return false
-        }
-    }
-
-    /// Resizes an existing volume's maximum thin-provisioned capacity.
-    @discardableResult
-    public func resizeVolume(lunID: UInt8, newMaxCapacityBytes: UInt64) async -> Bool {
-        guard let client else { return false }
-        lastError = nil
-        do {
-            try await client.resizeVolume(lunID: lunID, newMaxCapacityBytes: newMaxCapacityBytes)
-            // Honest status: fw 2.0.1 accepts this write but does not change the
-            // LUN's capacity (see lun_sizing_and_resize.md).
-            log("Sent capacity write for LUN \(lunID) (\(GortFormat.bytes(newMaxCapacityBytes))) — acknowledged; size unchanged on fw 2.0.1", severity: .healthy)
             await refreshNow()
             return true
         } catch {
@@ -1432,7 +1426,8 @@ public final class GortMonitorStore {
         guard let client else { return false }
         lastError = nil
         do {
-            try await client.deleteVolume(lunID)
+            let uid = snapshot?.volumes.first(where: { $0.lunID == lunID })?.uniqueID ?? 0
+            try await client.deleteVolume(lunID, uniqueID: uid)
             log("Deleted volume (LUN \(lunID))", severity: .warning)
             await refreshNow()
             return true
@@ -1479,8 +1474,7 @@ public final class GortMonitorStore {
             let sim = SimulatedB810iTransport(scenario: scenario, readOnlyLocked: isReadOnlyLocked)
             self.simTransport = sim
             self.liveTransport = nil
-            // The simulator fully implements 0x80 (no firmware hang risk) — exercise it.
-            self.client = GortClient(transport: sim, fetchEventLogPage: true)
+            self.client = GortClient(transport: sim)
         case let .liveHost(host, port):
             let live = GortTCPTransport(host: host, port: port, readOnlyLocked: isReadOnlyLocked)
             self.liveTransport = live
@@ -1553,12 +1547,12 @@ public extension GortSnapshot {
             host: "192.168.10.42:5001",
             serialNumber: "DRB162801A00429",
             settings: ESASystemSettingsPage(deviceTimestamp: 1_764_200_000, gmtOffsetMinutes: 0, name: "Studio-B810i"),
-            protocolVersion: ESAProtocolVersionPage(major: 0, minor: 11),
-            configuration: ESAConfigurationPage(maxSlotCount: 8, maxLUNCount: 16, maxLUNSize: 64 * tb),
+            protocolVersion: ESAProtocolVersionPage(major: 2, minor: 1),
+            configuration: ESAConfigurationPage(maxSlotCount: 8, maxLUNCount: 0, maxLUNSize: 64 * tb),
             firmware: ESAFirmwarePage(
-                major: 3, minor: 5, buildNumber: 11408,
-                releaseDate: "Oct 14 2020", architecture: "arm-marvell",
-                versionString: "3.5.19 [8.11408]", featureFlags: 0x8008_0005
+                major: 2, minor: 0, buildNumber: 50_795,
+                releaseDate: "Jul 15 2021,23:08:41", architecture: "ArmMarvell     ",
+                versionString: "2.0.1", featureFlags: 0xf8ef_fdff
             ),
             status: ESAStatusPage(statusFlags: statusFlags, relayoutCount: relayout),
             capacity: ESACapacityPage(
@@ -1569,17 +1563,16 @@ public extension GortSnapshot {
             ),
             options: ESAOptionsPage(),
             options2: ESAOptions2Page(
-                // 0x17 = live-unit FeatureStates: dual-disk (bit 0) + spin-down (bit 1) on.
-                featureStatesMask: 0x17,
+                featureStatesMask: 0x1,
                 spinDownDelayMinutes: 0,
-                port1IPAddress: "192.168.10.42",
-                port1SubnetMask: "255.255.255.0",
-                port1Gateway: "192.168.10.1",
-                port1MTU: 9000,
-                port2IPAddress: "192.168.11.42",
-                port2SubnetMask: "255.255.255.0",
+                port1IPAddress: "0.0.0.0",
+                port1SubnetMask: "0.0.0.0",
+                port1Gateway: "0.0.0.0",
+                port1MTU: 0,
+                port2IPAddress: "0.0.0.0",
+                port2SubnetMask: "0.0.0.0",
                 port2Gateway: "0.0.0.0",
-                port2MTU: 9000
+                port2MTU: 0
             ),
             bays: [
                 ESADriveBay(slotID: 0, rawStatus: 0x03, diskKind: .hdd, temperatureCelsius: 34, manufacturer: "WD Red Plus WD120EFBX", model: "WD120EFBX", firmwareRevision: "85.00A85", serialNumber: "WD-810A001", physicalCapacity: 12 * tb, managedCapacity: 12 * tb),

@@ -868,7 +868,6 @@ struct VolumesListView: View {
     @State private var showAddForm = false
     @State private var confirmDeleteLUN: UInt8?
     @State private var renameTarget: ESALUNVolume?
-    @State private var resizeTarget: ESALUNVolume?
 
     var body: some View {
         ScrollView {
@@ -909,7 +908,6 @@ struct VolumesListView: View {
                             store: store,
                             volume: vol,
                             onRename: { renameTarget = vol },
-                            onResize: { resizeTarget = vol },
                             onDelete: { confirmDeleteLUN = vol.lunID }
                         )
                     }
@@ -919,7 +917,7 @@ struct VolumesListView: View {
             .frame(maxWidth: .infinity)
             .padding(22)
         }
-        .onAppear { confirmDeleteLUN = nil; renameTarget = nil; resizeTarget = nil }
+        .onAppear { confirmDeleteLUN = nil; renameTarget = nil }
         .confirmationDialog(
             "Delete '\(targetVolumeName)'?",
             isPresented: Binding(
@@ -941,9 +939,6 @@ struct VolumesListView: View {
         }
         .sheet(item: $renameTarget) { vol in
             RenameVolumeSheet(initialName: vol.name, lunID: vol.lunID, store: store)
-        }
-        .sheet(item: $resizeTarget) { vol in
-            ResizeVolumeSheet(volume: vol, maxLimitBytes: snapshot.configuration.maxLUNSize, store: store)
         }
     }
 
@@ -982,7 +977,6 @@ struct VolumeCard: View {
     let store: GortMonitorStore
     let volume: ESALUNVolume
     let onRename: () -> Void
-    let onResize: () -> Void
     let onDelete: () -> Void
 
     @State private var copiedIQN = false
@@ -1116,7 +1110,6 @@ struct VolumeCard: View {
 
                 HStack(spacing: 8) {
                     Button("Rename…", action: onRename)
-                    Button("Size Info…", action: onResize)
                     Button("Delete…", role: .destructive, action: onDelete)
                 }
                 .controlSize(.small)
@@ -1155,7 +1148,7 @@ private struct SafeModeInlineNotice: View {
     }
 }
 
-// MARK: - Add / Rename / Resize Volume Sheets (Await Result Before Dismiss)
+// MARK: - Add / Rename Volume Sheets (Await Result Before Dismiss)
 
 struct AddVolumeSheet: View {
     @Environment(\.dismiss) private var dismiss
@@ -1302,101 +1295,6 @@ struct RenameVolumeSheet: View {
         }
         .padding(24)
         .frame(width: 400)
-    }
-}
-
-struct ResizeVolumeSheet: View {
-    @Environment(\.dismiss) private var dismiss
-    let volume: ESALUNVolume
-    let maxLimitBytes: UInt64
-    let store: GortMonitorStore
-
-    @State private var sizeGB: Double
-    @State private var isSubmitting = false
-    @State private var errorMessage: String?
-
-    init(volume: ESALUNVolume, maxLimitBytes: UInt64, store: GortMonitorStore) {
-        self.volume = volume
-        self.maxLimitBytes = maxLimitBytes
-        self.store = store
-        _sizeGB = State(initialValue: max(100, Double(volume.maxCapacityBytes / 1_000_000_000)))
-    }
-
-    private var maxLimitGB: Double {
-        max(1000, Double(maxLimitBytes / 1_000_000_000))
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Volume Size: '\(volume.name.isEmpty ? "LUN \(volume.lunID)" : volume.name)'")
-                    .font(.title3.weight(.semibold))
-                Text("Provisioned maximum: \(GortFormat.exactTerabytes(volume.maxCapacityBytes))")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-
-            Label {
-                Text("B810i firmware locks a volume's maximum thin-provisioned size at creation. To change a volume's size, back up its data, delete the LUN, and create a new volume at the desired capacity.")
-                    .font(.caption)
-                    .fixedSize(horizontal: false, vertical: true)
-            } icon: {
-                Image(systemName: "info.circle.fill")
-                    .foregroundStyle(.blue)
-            }
-            .padding(10)
-            .background(Color.blue.opacity(0.08), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-
-            DisclosureGroup("Advanced: Send Capacity Update") {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("Requested Capacity: \(GortFormat.exactTerabytes(UInt64(sizeGB) * 1_000_000_000))")
-                        .font(.caption.weight(.medium))
-                    Slider(value: $sizeGB, in: 100...max(maxLimitGB, 16_000), step: 100)
-                    HStack {
-                        Text("Ignored by B810i 2.0.1 firmware; supported on some simulated/newer targets.")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                        Spacer()
-                        Button("Send Update") {
-                            let bytes = UInt64(sizeGB) * 1_000_000_000
-                            isSubmitting = true
-                            errorMessage = nil
-                            Task {
-                                let ok = await store.resizeVolume(lunID: volume.lunID, newMaxCapacityBytes: bytes)
-                                isSubmitting = false
-                                if ok {
-                                    dismiss()
-                                } else {
-                                    errorMessage = store.lastError ?? "Capacity update failed."
-                                }
-                            }
-                        }
-                        .controlSize(.small)
-                        .disabled(isSubmitting || store.isReadOnlyLocked)
-                    }
-                }
-                .padding(.top, 6)
-            }
-            .font(.caption)
-
-            if let errorMessage {
-                Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
-                    .font(.caption)
-                    .foregroundStyle(.red)
-            }
-
-            HStack {
-                Spacer()
-                if isSubmitting {
-                    ProgressView().controlSize(.small)
-                }
-                Button("Done") { dismiss() }
-                    .buttonStyle(.borderedProminent)
-                    .keyboardShortcut(.defaultAction)
-            }
-        }
-        .padding(24)
-        .frame(width: 450)
     }
 }
 
@@ -1812,18 +1710,17 @@ struct NetworkConfigSheet: View {
     init(snapshot: GortSnapshot, store: GortMonitorStore) {
         self.store = store
         let ifs = snapshot.networkInterfaces
-        let o2 = snapshot.options2
-        _p1IP = State(initialValue: ifs.first?.ipAddress ?? o2.port1IPAddress)
-        _p1Mask = State(initialValue: ifs.first?.subnetMask ?? o2.port1SubnetMask)
-        _p1GW = State(initialValue: ifs.first?.gateway ?? o2.port1Gateway)
-        let m1 = UInt16(clamping: ifs.first?.mtu ?? UInt32(o2.port1MTU))
-        _p1MTU = State(initialValue: m1 > 0 ? m1 : o2.port1MTU)
+        _p1IP = State(initialValue: ifs.first?.ipAddress ?? "0.0.0.0")
+        _p1Mask = State(initialValue: ifs.first?.subnetMask ?? "255.255.255.0")
+        _p1GW = State(initialValue: ifs.first?.gateway ?? "0.0.0.0")
+        let m1 = UInt16(clamping: ifs.first?.mtu ?? 1500)
+        _p1MTU = State(initialValue: m1 > 0 ? m1 : 1500)
 
-        _p2IP = State(initialValue: ifs.count > 1 ? ifs[1].ipAddress : o2.port2IPAddress)
-        _p2Mask = State(initialValue: ifs.count > 1 ? ifs[1].subnetMask : o2.port2SubnetMask)
-        _p2GW = State(initialValue: ifs.count > 1 ? ifs[1].gateway : o2.port2Gateway)
-        let m2 = UInt16(clamping: ifs.count > 1 ? ifs[1].mtu : UInt32(o2.port2MTU))
-        _p2MTU = State(initialValue: m2 > 0 ? m2 : o2.port2MTU)
+        _p2IP = State(initialValue: ifs.count > 1 ? ifs[1].ipAddress : "0.0.0.0")
+        _p2Mask = State(initialValue: ifs.count > 1 ? ifs[1].subnetMask : "255.255.255.0")
+        _p2GW = State(initialValue: ifs.count > 1 ? ifs[1].gateway : "0.0.0.0")
+        let m2 = UInt16(clamping: ifs.count > 1 ? ifs[1].mtu : 1500)
+        _p2MTU = State(initialValue: m2 > 0 ? m2 : 1500)
     }
 
     private func isValidIPv4(_ s: String) -> Bool {

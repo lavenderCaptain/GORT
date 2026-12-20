@@ -361,7 +361,7 @@ Task {
             }
             fputs("(demo mode: simulated B810i — no real hardware contacted)\n", stderr)
             let sim = SimulatedB810iTransport(scenario: .healthy, readOnlyLocked: true)
-            let client = GortClient(transport: sim, fetchEventLogPage: true) // simulator implements 0x80
+            let client = GortClient(transport: sim)
             snap = try await client.pollSnapshot()
         } else {
             // Real-hardware-first: build a candidate list, then run a bounded read-only

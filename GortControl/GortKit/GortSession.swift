@@ -664,7 +664,7 @@ public actor GortClient {
         } catch {
             lastPollPageError = "0x01 configuration unavailable: \(error.localizedDescription)"
             cfg = lastGoodSnapshot?.configuration
-                ?? ESAConfigurationPage(maxSlotCount: 8, maxLUNCount: 0x0b, maxLUNSize: 0)
+                ?? ESAConfigurationPage(maxSlotCount: 8, maxLUNCount: 0, maxLUNSize: 0)
         }
 
         let fw: ESAFirmwarePage
@@ -1281,6 +1281,14 @@ public actor GortClient {
             port2MTU: updated.port2MTU
         )
         let cdb = ESACDB.modeSelect10(subPage: ESASubPage.options2.rawValue, payloadLength: UInt16(page.count))
+        try await transport.dataOut(cdb: cdb, payload: page, operationName: "Update Redundancy & Power")
+    }
+
+    /// Writes the `0x32` ESAModePageB1200NetworkInterfaces page — the authoritative
+    /// network configuration path on B810i firmware 2.0.1 (`SetNetworkInfoEx`).
+    public func updateNetworkInterfaces(_ interfaces: [ESANetworkInterfaceInfo]) async throws {
+        let page = ESAModePageCodec.generateNetworkInterfaces(interfaces)
+        let cdb = ESACDB.modeSelect10(subPage: ESASubPage.networkInterfaces.rawValue, payloadLength: UInt16(page.count))
         try await transport.dataOut(cdb: cdb, payload: page, operationName: "Update Network Configuration")
     }
 
@@ -1288,25 +1296,6 @@ public actor GortClient {
         let page = ESAModePageCodec.generateSetSingleInitiator(lunID: lunID, enforce: enforce)
         let cdb = ESACDB.modeSelect10(subPage: ESASubPage.setSingleInitiator.rawValue, payloadLength: UInt16(page.count))
         try await transport.dataOut(cdb: cdb, payload: page, operationName: enforce ? "Enforce Single Initiator" : "Allow Multi-Host")
-    }
-
-    /// Writes a LUN v1 (subpage `0x04`) mode page with a new maxCapacity —
-    /// the wire-conformant "resize" write.
-    ///
-    /// **Proven no-op for capacity on firmware 2.0.1.** The VxWorks
-    /// storage plane's per-LUN max-capacity array (`max_lba_per_lun`) has
-    /// exactly one writer in the entire image: `msSetMaxLBA`, called only
-    /// from `setMaxLbaSc`, a VxWorks *shell command* that is not reachable
-    /// over iSCSI/GORTMGMT. The production CDB path only reads the array
-    /// (`msGetMaxLBA`), so the firmware accepts this write and returns GOOD
-    /// but the LUN's capacity is unchanged. LUN size is fixed at creation:
-    /// the real per-LUN "resize" is delete (`0x13`) + create (`0x12`).
-    /// See `b810i-analysis-handoff/docs/lun_sizing_and_resize.md`.
-    public func resizeVolume(lunID: UInt8, newMaxCapacityBytes: UInt64) async throws {
-        let rec = ESAModePageCodec.generateLUNInfoRecord(lunID: lunID, maxCapacity: newMaxCapacityBytes, extra: 0)
-        let page = ESAModePageCodec.generateLUNInfoPage(records: [rec], subPage: ESASubPage.lunInfo.rawValue)
-        let cdb = ESACDB.modeSelect10(subPage: ESASubPage.lunInfo.rawValue, payloadLength: UInt16(page.count))
-        try await transport.dataOut(cdb: cdb, payload: page, operationName: "Resize Volume")
     }
 
     /// OEM sysop 0x0f — `ESASCSISession::resizeLUNS` (DDService64d @ 0x1000a7f78):
@@ -1353,53 +1342,75 @@ public actor GortClient {
         return resp.withUnsafeBytes { Wire.be16($0.bindMemory(to: UInt8.self), 0) }
     }
 
-    /// Adds a new thin-provisioned iSCSI volume (LUN) of the given `maxCapacityBytes`.
-    ///
-    /// Wire flow (verified against DDService64d `PNPManager::AddESALUN` / eCmdAddVolume @ 0x3c):
-    ///   1. MODE SELECT sub-page 0x04 (ESALUNInfo v1) carrying a fresh 0x13 record.
-    ///      B810i fw 2.0.1 implements the v1 LUN page and hangs on 0x07 (ESALUNInfo2),
-    ///      so the LUN slot is allocated through the page this generation serves.
-    ///   2. MODE SELECT sub-page 0x15 (ESALUNMappingInfo) to register the IQN mapping.
-    ///   3. (optional) MODE SELECT sub-page 0x0d (ESASetLUNName) to name the volume.
-    /// The firmware then allocates the protected-pool reservation and the LUN becomes visible.
-    ///
-    /// NOTE: the write path is not yet verified against live firmware and stays behind
-    /// the read-only gate; see `analysis/tm_socket_protocol_ref.md` + protocol notes
-    /// for which subpages this firmware answers vs. hangs on.
+    /// Adds a new thin-provisioned iSCSI volume (LUN) of the given `maxCapacityBytes`
+    /// using the exact B810i FW 2.0.1 creation pipeline:
+    ///   1. `0xea 0x20` (`getNextUniqueLUNID`) to allocate a monotonic unique ID.
+    ///   2. `0xea 0x12` (`createLUN`) with `[be64 maxCapacityBytes, 0, 0, be16 uniqueID]`.
+    ///   3. `0xea 0x83` (`getLUNsInfoEx2`) to discover the firmware-assigned LUN id.
+    ///   4. `0xea 0x10` (`partitionFormatESA`) with `0x220`-byte format + ASCII label payload.
+    ///   5. `0x55 0x0d` (`setLUNName`) when a non-empty name is provided.
+    @discardableResult
     public func addVolume(
         name: String,
-        maxCapacityBytes: UInt64,
-        nextLunID: UInt8 = 0
-    ) async throws {
-        // 1. Ask the firmware for the next free unique LUN id (sysop 0x20), then allocate the LUN slot.
+        maxCapacityBytes: UInt64
+    ) async throws -> UInt8 {
         let uniqueID = try await nextUniqueLUNID()
-        let lunID = nextLunID
-        // 2. ESALUNInfo v1 record (0x13 bytes): [0x11, 0x00, lunID, <be64 maxCap>, <be64 usedCap>]
-        var rec = [UInt8](repeating: 0, count: 0x13)
-        rec[0] = 0x11
-        rec[1] = 0x00
-        rec[2] = lunID
-        Wire.putBE64(&rec, 3, maxCapacityBytes)
-        // v1: [0x0b..0x12] is the used-capacity field — zero for a fresh LUN. The v2-only
-        // partition fields (scheme/count/format) and uniqueID do not exist in the v1
-        // record; the uniqueID travels in the LUN mapping page below.
 
-        let infoPage = Array(ESAModePageCodec.generateLUNInfoPage(records: [rec], subPage: ESASubPage.lunInfo.rawValue))
-        let infoCdb = ESACDB.modeSelect10(subPage: ESASubPage.lunInfo.rawValue, payloadLength: UInt16(infoPage.count))
-        try await transport.dataOut(cdb: infoCdb, payload: Data(infoPage), operationName: "Add Volume (LUN Info)")
+        var createPayload = [UInt8](repeating: 0, count: 12)
+        Wire.putBE64(&createPayload, 0, maxCapacityBytes)
+        Wire.putBE16(&createPayload, 10, uniqueID)
+        let createCdb = ESACDB.systemOperation(
+            opcode: ESASysOp.createLUN.rawValue,
+            sequence: nextSequence(),
+            length: 12,
+            isDataIn: false
+        )
+        try await transport.dataOut(
+            cdb: createCdb,
+            payload: Data(createPayload),
+            operationName: "Add Volume (Create LUN)"
+        )
 
-        // 3. Register the LUN → IQN mapping (sub-page 0x15).
-        let nameForIQN = name.isEmpty ? "LUN\(lunID)" : name
-        let mappingPage = ESAModePageCodec.generateLUNMapping(lunID: lunID, index: uniqueID, name: nameForIQN)
-        let mappingCdb = ESACDB.modeSelect10(subPage: ESASubPage.lunMappingInfo.rawValue, payloadLength: UInt16(mappingPage.count))
-        try await transport.dataOut(cdb: mappingCdb, payload: Data(mappingPage), operationName: "Add Volume (LUN Mapping)")
+        let batches = try await sysopDataInPaged(
+            opcode: ESASysOp.getLUNsInfoEx2.rawValue,
+            batchSize: ESAModePageCodec.lunInfoEx2BatchBytes
+        )
+        let volumes = try ESAModePageCodec.parseLUNInfoEx2(batches)
+        guard let created = volumes.first(where: { $0.uniqueID == uniqueID }) else {
+            throw ESAError.networkError("Created LUN (uniqueID=\(uniqueID)) did not appear in 0x83 enumeration")
+        }
+        let assignedLUN = created.lunID
 
-        // 4. Name the volume (sub-page 0x0d) when provided.
-        if !nameForIQN.isEmpty {
-            let namePage = ESAModePageCodec.generateSetLUNName(lunID: lunID, name: nameForIQN)
-            let nameCdb = ESACDB.modeSelect10(subPage: ESASubPage.setLUNName.rawValue, payloadLength: UInt16(namePage.count))
+        let cleanName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let labelText = cleanName.isEmpty ? "Volume\(assignedLUN)" : cleanName
+        var formatPayload = [UInt8](repeating: 0, count: 0x220)
+        Wire.putBE32(&formatPayload, 0, UInt32(assignedLUN))
+        Wire.putBE32(&formatPayload, 4, 1)
+        Wire.putBE32(&formatPayload, 8, 0)
+        let labelBytes = Array(labelText.utf8.prefix(0x7f))
+        formatPayload.replaceSubrange(0x0c..<(0x0c + labelBytes.count), with: labelBytes)
+        let formatCdb = ESACDB.systemOperation(
+            opcode: ESASysOp.partitionFormatESA.rawValue,
+            sequence: nextSequence(),
+            length: UInt16(formatPayload.count),
+            isDataIn: false
+        )
+        try await transport.dataOut(
+            cdb: formatCdb,
+            payload: Data(formatPayload),
+            operationName: "Add Volume (Format LUN)"
+        )
+
+        if !cleanName.isEmpty {
+            let namePage = ESAModePageCodec.generateSetLUNName(lunID: assignedLUN, name: cleanName)
+            let nameCdb = ESACDB.modeSelect10(
+                subPage: ESASubPage.setLUNName.rawValue,
+                payloadLength: UInt16(namePage.count)
+            )
             try await transport.dataOut(cdb: nameCdb, payload: namePage, operationName: "Add Volume (LUN Name)")
         }
+
+        return assignedLUN
     }
 
     /// Renames an existing volume (MODE SELECT sub-page 0x0d, ESASetLUNName).
@@ -1410,20 +1421,19 @@ public actor GortClient {
         try await transport.dataOut(cdb: cdb, payload: page, operationName: "Rename Volume")
     }
 
-    /// Deletes a volume (MODE SELECT sub-page 0x04 with the LUN marked free).
-    ///
-    /// NOTE: unverified against live firmware — the free flag byte follows the
-    /// DDService64d ESALUNInfo2 delete shape, now written to the v1 page this
-    /// generation serves. Stays behind the read-only gate.
-    public func deleteVolume(_ lunID: UInt8) async throws {
-        var rec = [UInt8](repeating: 0, count: 0x13)
-        rec[0] = 0x11
-        rec[1] = 0x00
-        rec[2] = lunID
-        rec[0x0c] = 0x80 // free/deleted flag
-        let infoPage = Array(ESAModePageCodec.generateLUNInfoPage(records: [rec], subPage: ESASubPage.lunInfo.rawValue))
-        let cdb = ESACDB.modeSelect10(subPage: ESASubPage.lunInfo.rawValue, payloadLength: UInt16(infoPage.count))
-        try await transport.dataOut(cdb: cdb, payload: Data(infoPage), operationName: "Delete Volume (LUN Info)")
+    /// Deletes a volume via sysop `0xea 0x13` (`deleteLUN`): `[be16(uniqueID), lunID, 0x00]`.
+    public func deleteVolume(_ lunID: UInt8, uniqueID: UInt16 = 0) async throws {
+        var payload = [UInt8](repeating: 0, count: 4)
+        Wire.putBE16(&payload, 0, uniqueID)
+        payload[2] = lunID
+        payload[3] = 0x00
+        let cdb = ESACDB.systemOperation(
+            opcode: ESASysOp.deleteLUN.rawValue,
+            sequence: nextSequence(),
+            length: 4,
+            isDataIn: false
+        )
+        try await transport.dataOut(cdb: cdb, payload: Data(payload), operationName: "Delete Volume")
     }
 
     private func currentSerialPrefix() async -> String {
@@ -1718,8 +1728,8 @@ public actor GortTCPTransport: GortTransport {
 
 // MARK: - Byte-Accurate B810i Wire Simulator (Zero-Hardware Fixture Door)
 
-/// Generates real binary 0x7a mode pages and VPD responses matching a B810i's firmware
-/// so the full parser/CDB pipeline is exercised on every poll without touching hardware.
+/// Generates real binary 0x7a mode pages, 0xea sysop responses, and VPD responses
+/// matching B810i firmware 2.0.1 so the full parser/CDB pipeline is exercised cleanly.
 public actor SimulatedB810iTransport: GortTransport {
     public enum Scenario: String, CaseIterable, Sendable {
         case healthy = "Healthy (Dual Redundancy)"
@@ -1728,18 +1738,62 @@ public actor SimulatedB810iTransport: GortTransport {
         case driveFailedCritical = "Drive Bay 5 Failed (Critical)"
     }
 
+    private static let senseInvalidCDBField: [UInt8] = [
+        0x70, 0x00, 0x05, 0x00, 0x00, 0x00, 0x00, 0x06, 0x00, 0x00, 0x00, 0x00, 0x24, 0x00
+    ]
+    private static let senseNotReady: [UInt8] = [
+        0x70, 0x00, 0x02, 0x00, 0x00, 0x00, 0x00, 0x06, 0x00, 0x00, 0x00, 0x00, 0x04, 0x00
+    ]
+
+    private static func isBlockedInStandby(_ cdb: [UInt8]) -> Bool {
+        guard let op = cdb.first else { return false }
+        switch op {
+        case 0x28, 0x2a, 0x88, 0x8a, 0xea, 0xeb:
+            return true
+        case 0x55, 0x5a:
+            return cdb.count > 2 && (cdb[2] & 0x3f) == 0x3a
+        default:
+            return false
+        }
+    }
+
     public let hostDescription: String = "192.168.10.42:5001 (Simulated B810i)"
     public private(set) var isReadOnlyLocked: Bool
     public private(set) var scenario: Scenario
     public private(set) var deviceName: String = "Studio-B810i"
+    public private(set) var gmtOffsetMinutes: Int = 0
     /// Raw sysop-0x21 value (= position 7/10 on the OEM dim scale).
     public private(set) var dimLevel: UInt16 = 15
     public private(set) var blinkCount: Int = 0
-    public private(set) var nextLunID: UInt8 = 2
     public private(set) var nextUniqueID: UInt16 = 1003
-    public private(set) var volumes: [(lunID: UInt8, uniqueID: UInt16, name: String, maxBytes: UInt64)] = [
-        (0, 1001, "Media Vault", 16 * 1_000_000_000_000),
-        (1, 1002, "Archive & Backups", 32 * 1_000_000_000_000)
+    public private(set) var maxLUNSize: UInt64 = 64 * 1_000_000_000_000
+    public private(set) var diskPackFormatted: Bool = true
+    public private(set) var inStandby: Bool = false
+    public private(set) var powerOffArmed: Bool = false
+
+    // Options / Policy
+    public private(set) var yellowThresholdPercent: UInt8 = 85
+    public private(set) var redThresholdPercent: UInt8 = 95
+    public private(set) var realtimeDataCheck: Bool = true
+    public private(set) var scrubType: UInt8 = 0
+    public private(set) var scrubParam: UInt32 = 0
+    public private(set) var dualDiskRedundancy: Bool = true
+    public private(set) var spinDownMinutes: UInt16 = 0
+
+    // Network (0x32 only on FW 2.0.1)
+    public private(set) var localIPs: [String] = ["192.168.10.42", "192.168.11.42"]
+    public private(set) var subnetMask: String = "255.255.255.0"
+    public private(set) var gateway: String = "192.168.10.1"
+    public private(set) var mtu: UInt16 = 9000
+
+    // iSCSI Admin / CHAP
+    public private(set) var perLunChapSecrets: [UInt8: String] = [:]
+    public private(set) var iscsiAdminUser: String = ""
+    public private(set) var iscsiAdminPassword: String = ""
+
+    public private(set) var volumes: [(lunID: UInt8, uniqueID: UInt16, name: String, maxBytes: UInt64, usedBytes: UInt64, singleInitiator: Bool)] = [
+        (0, 1001, "Media Vault", 16 * 1_000_000_000_000, 9_200_000_000_000, true),
+        (1, 1002, "Archive & Backups", 32 * 1_000_000_000_000, 9_200_000_000_000, true)
     ]
 
     public init(scenario: Scenario = .healthy, readOnlyLocked: Bool = false) {
@@ -1762,6 +1816,9 @@ public actor SimulatedB810iTransport: GortTransport {
         guard let opcode = cdb.first else {
             throw ESAError.truncatedData(expected: 1, actual: 0, context: "Simulated CDB")
         }
+        if inStandby && Self.isBlockedInStandby(cdb) {
+            throw ESAError.gortStatusError(status: 2, sense: Self.senseNotReady)
+        }
         switch opcode {
         case 0x12: // VPD 0x80 Serial
             var vpd = [UInt8](repeating: 0, count: 0x20)
@@ -1771,49 +1828,68 @@ public actor SimulatedB810iTransport: GortTransport {
             vpd.replaceSubrange(4..<(4 + s.count), with: s)
             return Data(vpd)
 
-        case 0x5a: // MODE SENSE(10) — prepend 8-byte SCSI mode parameter header just like real firmware
-            let sub = ESASubPage(rawValue: cdb[3])
-            let body = try buildModePage(sub)
+        case 0x5a: // MODE SENSE(10) — prepend 8-byte SCSI mode parameter header
+            guard cdb.count >= 4 else {
+                throw ESAError.gortStatusError(status: 2, sense: Self.senseInvalidCDBField)
+            }
+            let body = try buildModePage(cdb[3])
             var framed = [UInt8](repeating: 0, count: 8)
             Wire.putBE16(&framed, 0, UInt16(body.count + 6))
             framed.append(contentsOf: body)
             return Data(framed)
 
-        case 0xea: // SYSTEM OPERATION
-            let sysOp = ESASysOp(rawValue: cdb[3])
-            if sysOp == .getLUNsInfoEx2 {
-                // Serves records whose LUN id >= pager start (CDB[4], per OEM
-                // sendSystemOperation @ 0x1000a38b8 — CDB[9] carries a constant 1);
-                // the pager resumes from the last record's first byte + 1 and stops
-                // once bit0 of the more-flag is set. Simulated list is small, so one
-                // final batch always suffices.
-                let startID = cdb[4]
-                let batch = ESAModePageCodec.generateLUNInfoEx2Batch(records: volumes
-                    .filter { $0.lunID >= startID }
-                    .map { (lunID: $0.lunID, uniqueID: $0.uniqueID,
-                            iqn: "iqn.2026-11.com.gortcontrol:b810i.sim.lun\($0.lunID)",
-                            name: $0.name, maxBytes: $0.maxBytes, usedBytes: nil) },
-                    moreFlag: 1)
-                return batch
+        case 0xea: // SYSTEM OPERATION Data-In
+            guard cdb.count >= 4 else {
+                throw ESAError.gortStatusError(status: 2, sense: Self.senseInvalidCDBField)
             }
-            if sysOp == .getDimLevel {
+            let opRaw = cdb[3]
+            switch opRaw {
+            case ESASysOp.getLUNsInfoEx2.rawValue:
+                let startID = cdb.count > 4 ? cdb[4] : 0
+                let versionSel = cdb.count > 9 ? cdb[9] : 1
+                let version: UInt8 = versionSel == 0 ? 1 : 2
+                let eligible = volumes.filter { $0.lunID >= startID }
+                let slice = Array(eligible.prefix(4))
+                let isFinal: UInt8 = eligible.count <= slice.count ? 1 : 0
+                return ESAModePageCodec.generateLUNInfoEx2Batch(
+                    records: slice.map {
+                        (
+                            lunID: $0.lunID,
+                            uniqueID: $0.uniqueID,
+                            iqn: "iqn.2026-11.com.gortcontrol:b810i.sim.lun\($0.lunID)",
+                            name: $0.name,
+                            maxBytes: $0.maxBytes,
+                            usedBytes: $0.usedBytes > 0 ? $0.usedBytes : nil
+                        )
+                    },
+                    version: version,
+                    moreFlag: isFinal
+                )
+
+            case ESASysOp.getLunInitiatorExtra.rawValue:
+                return Data([0x01, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00])
+
+            case ESASysOp.getDimLevel.rawValue:
                 var out = [UInt8](repeating: 0, count: 2)
                 Wire.putBE16(&out, 0, dimLevel)
                 return Data(out)
-            }
-            if sysOp == .getNextUniqueLUNID {
+
+            case ESASysOp.getNextUniqueLUNID.rawValue:
                 let id = nextUniqueID
-                nextUniqueID += 1
+                nextUniqueID &+= 1
                 var out = [UInt8](repeating: 0, count: 2)
                 Wire.putBE16(&out, 0, id)
                 return Data(out)
-            }
-            if sysOp == .userEventLog {
+
+            case ESASysOp.formatStatusQuery.rawValue:
+                return Data([0x00, 0x00, 0x00, 0x00])
+
+            case ESASysOp.userEventLog.rawValue:
                 let firstChunk = cdb.count > 6 && (cdb[6] & 0x20) != 0
                 guard firstChunk else { return Data([0x04]) }
                 let sample = """
                 Generated on: 2026-12-12 20:00:00
-                Software: 3.5.19 [8.11408]
+                Software: 2.0.1
                 NumRecords: 4
                 2026-12-12 19:50:12 : 500 : LUN 0 (Media Vault) mounted on host
                 2026-12-12 19:52:40 : 610 : Capacity check complete — data is protected
@@ -1821,8 +1897,19 @@ public actor SimulatedB810iTransport: GortTransport {
                 2026-12-12 19:58:19 : 700 : Background data verification completed cleanly
                 """
                 return Data(sample.utf8)
+
+            case ESASysOp.uploadDiagnostics.rawValue, ESASysOp.lockedDiags.rawValue:
+                let firstChunk = cdb.count > 6 && (cdb[6] & 0x40) != 0
+                guard firstChunk else { return Data() }
+                let fileID = cdb.count > 9 ? cdb[9] : 0
+                if opRaw == ESASysOp.uploadDiagnostics.rawValue && fileID == 0xff {
+                    return Data("1=gortsim_diag.log\n".utf8)
+                }
+                return Data("=== Simulated B810i Diagnostics (FW 2.0.1) ===\n".utf8)
+
+            default:
+                throw ESAError.gortStatusError(status: 2, sense: Self.senseInvalidCDBField)
             }
-            return Data(repeating: 0, count: Int(expectedLength))
 
         default:
             throw ESAError.networkError("Unsupported simulated DataIn opcode \(opcode)")
@@ -1833,116 +1920,391 @@ public actor SimulatedB810iTransport: GortTransport {
         if isReadOnlyLocked {
             throw ESAError.writeBlockedInReadOnlyMode(operation: operationName)
         }
+        if inStandby && Self.isBlockedInStandby(cdb) {
+            throw ESAError.gortStatusError(status: 2, sense: Self.senseNotReady)
+        }
         guard let opcode = cdb.first else { return }
         if opcode == 0x55, cdb.count >= 4 {
-            let sub = ESASubPage(rawValue: cdb[3])
-            switch sub {
-            case .systemSettings:
-                let parsed = try ESAModePageCodec.parseSystemSettings(payload)
-                deviceName = parsed.name
-            case .lunInfo, .lunInfo2:
-                handleLUNInfoWrite(payload)
-            case .setLUNName:
-                handleSetLUNName(payload)
+            let slice = Array(ESAModePageCodec.extractModePageSlice(payload))
+            let subRaw = (slice.count >= 2 && (slice[0] & 0x3f) == 0x3a) ? slice[1] : cdb[3]
+            switch subRaw {
+            case 0x05: // systemSettings
+                guard let parsed = try? ESAModePageCodec.parseSystemSettings(Data(slice)) else {
+                    throw ESAError.gortStatusError(status: 2, sense: Self.senseInvalidCDBField)
+                }
+                gmtOffsetMinutes = Int(parsed.gmtOffsetMinutes)
+                if diskPackFormatted && !parsed.name.isEmpty {
+                    deviceName = parsed.name
+                }
+
+            case 0x0a: // setCHAP — requires diskPackFormatted; slice[5] is lunID
+                guard diskPackFormatted,
+                      let parsed = try? ESAModePageCodec.parseSetCHAP(Data(slice)) else {
+                    throw ESAError.gortStatusError(status: 2, sense: Self.senseInvalidCDBField)
+                }
+                if parsed.secret.isEmpty {
+                    perLunChapSecrets.removeValue(forKey: parsed.flag)
+                } else {
+                    perLunChapSecrets[parsed.flag] = parsed.secret
+                }
+
+            case 0x0b: // setSingleInitiator
+                guard slice.count >= 7,
+                      (slice[0] & 0x3f) == 0x3a,
+                      slice[1] == 0x0b,
+                      slice[4] == 0x01,
+                      let idx = volumes.firstIndex(where: { $0.lunID == slice[5] }) else {
+                    throw ESAError.gortStatusError(status: 2, sense: Self.senseInvalidCDBField)
+                }
+                volumes[idx].singleInitiator = slice[6] != 0
+
+            case 0x0c: // setUsedCapacity — requires slice[4]==1, diskPackFormatted, verifies uniqueID, BE64 used @ off+3
+                guard diskPackFormatted,
+                      slice.count >= 6,
+                      (slice[0] & 0x3f) == 0x3a,
+                      slice[1] == 0x0c,
+                      slice[4] == 0x01 else {
+                    throw ESAError.gortStatusError(status: 2, sense: Self.senseInvalidCDBField)
+                }
+                let count = Int(slice[5])
+                guard count == 0 || slice.count >= 6 + count * 0x0b else {
+                    throw ESAError.gortStatusError(status: 2, sense: Self.senseInvalidCDBField)
+                }
+                for i in 0..<count {
+                    let off = 6 + i * 0x0b
+                    let lunID = slice[off]
+                    let uid = slice.withUnsafeBufferPointer { Wire.be16($0, off + 1) }
+                    let used = slice.withUnsafeBufferPointer { Wire.be64($0, off + 3) }
+                    if let vIdx = volumes.firstIndex(where: { $0.lunID == lunID && $0.uniqueID == uid }) {
+                        volumes[vIdx].usedBytes = min(used, volumes[vIdx].maxBytes)
+                    }
+                }
+
+            case 0x0d: // setLUNName
+                guard slice.count >= 7,
+                      (slice[0] & 0x3f) == 0x3a,
+                      slice[1] == 0x0d else {
+                    throw ESAError.gortStatusError(status: 2, sense: Self.senseInvalidCDBField)
+                }
+                let lunID = slice[5]
+                let name = Self.decodeLUNName(Array(slice[6..<min(slice.count, 0x87)]))
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !name.isEmpty, let idx = volumes.firstIndex(where: { $0.lunID == lunID }) else {
+                    throw ESAError.gortStatusError(status: 2, sense: Self.senseInvalidCDBField)
+                }
+                volumes[idx].name = name
+
+            case 0x12: // setAdminAccount
+                guard diskPackFormatted,
+                      let parsed = try? ESAModePageCodec.parseISCSIAdmin(Data(slice)),
+                      (parsed.fieldA.isEmpty && parsed.fieldB.isEmpty)
+                        || (!parsed.fieldA.isEmpty && !parsed.fieldB.isEmpty) else {
+                    throw ESAError.gortStatusError(status: 2, sense: Self.senseInvalidCDBField)
+                }
+                iscsiAdminUser = parsed.fieldA
+                iscsiAdminPassword = parsed.fieldB
+
+            case 0x14: // adminLogin
+                guard diskPackFormatted,
+                      let parsed = try? ESAModePageCodec.parseISCSIAdmin(Data(slice)),
+                      parsed.fieldA == iscsiAdminUser && parsed.fieldB == iscsiAdminPassword else {
+                    throw ESAError.gortStatusError(status: 2, sense: Self.senseInvalidCDBField)
+                }
+
+            case 0x30: // options
+                guard let parsed = try? ESAModePageCodec.parseOptions(Data(slice)) else {
+                    throw ESAError.gortStatusError(status: 2, sense: Self.senseInvalidCDBField)
+                }
+                yellowThresholdPercent = parsed.yellowThresholdWhole
+                redThresholdPercent = parsed.redThresholdWhole
+                realtimeDataCheck = parsed.realtimeDataCheck
+                scrubType = parsed.backgroundScrubType
+                scrubParam = parsed.backgroundScrubParam
+
+            case 0x31: // options2 — reads featureStatesMask & spinDown; ignores [0x0e..0x29] network bytes
+                guard let parsed = try? ESAModePageCodec.parseOptions2(Data(slice)) else {
+                    throw ESAError.gortStatusError(status: 2, sense: Self.senseInvalidCDBField)
+                }
+                dualDiskRedundancy = parsed.dualDiskRedundancy
+                let spinEnabled = (parsed.featureStatesMask & 0x2) != 0
+                spinDownMinutes = spinEnabled ? parsed.spinDownDelayMinutes : 0
+
+            case 0x32: // networkInterfaces — authoritative network config path
+                guard let nets = try? ESAModePageCodec.parseNetworkInterfaces(Data(slice)) else {
+                    throw ESAError.gortStatusError(status: 2, sense: Self.senseInvalidCDBField)
+                }
+                let active = nets.filter { $0.ipAddress != "0.0.0.0" }
+                if !active.isEmpty {
+                    localIPs = active.prefix(2).map(\.ipAddress)
+                    if active[0].subnetMask != "0.0.0.0" { subnetMask = active[0].subnetMask }
+                    if active[0].gateway != "0.0.0.0" { gateway = active[0].gateway }
+                    let clampedMTU = min(9000, max(1500, Int(active[0].mtu)))
+                    mtu = UInt16(clampedMTU)
+                }
+
             default:
-                break
+                throw ESAError.gortStatusError(status: 2, sense: Self.senseInvalidCDBField)
             }
         } else if opcode == 0xea, cdb.count >= 4 {
-            switch ESASysOp(rawValue: cdb[3]) {
-            case .setDimLevel where payload.count >= 2:
-                dimLevel = payload.withUnsafeBytes { Wire.be16($0.bindMemory(to: UInt8.self), 0) }
-            case .identifyESA:
+            let sysRaw = cdb[3]
+            switch sysRaw {
+            case ESASysOp.setDimLevel.rawValue:
+                if payload.count >= 2 {
+                    let raw = payload.withUnsafeBytes { Wire.be16($0.bindMemory(to: UInt8.self), 0) }
+                    dimLevel = min(0x3c, raw)
+                } else if let b = payload.first {
+                    dimLevel = UInt16(min(0x3c, b))
+                }
+
+            case ESASysOp.identifyESA.rawValue:
                 blinkCount += 1
-            case .resizeLUNs where payload.count >= 4:
-                // OEM sysop 0x0f: 4-byte BE32 TiB → uniform re-tile of all LUNs.
+
+            case ESASysOp.resizeLUNs.rawValue:
+                guard payload.count >= 4 else {
+                    throw ESAError.gortStatusError(status: 2, sense: Self.senseInvalidCDBField)
+                }
                 let tiB = payload.withUnsafeBytes { Wire.be32($0.bindMemory(to: UInt8.self), 0) }
+                guard tiB > 0 else {
+                    throw ESAError.gortStatusError(status: 2, sense: Self.senseInvalidCDBField)
+                }
                 let newBytes = UInt64(tiB) << 40
-                if newBytes > 0 {
-                    volumes = volumes.map { ($0.lunID, $0.uniqueID, $0.name, newBytes) }
+                if newBytes != maxLUNSize {
+                    maxLUNSize = newBytes
+                    volumes.removeAll()
+                    diskPackFormatted = false
                 }
-            case .getNextUniqueLUNID:
-                break
-            default:
-                break
-            }
-        }
-    }
 
-    private func handleLUNInfoWrite(_ payload: Data) {
-        guard payload.count >= 5 else { return }
-        payload.withUnsafeBytes { rawBuf in
-            let b = rawBuf.bindMemory(to: UInt8.self)
-            let count = Int(b[4])
-            for i in 0..<count {
-                let base = 5 + i * 0x13
-                guard base + 0x13 <= b.count else { break }
-                let lunID = b[base + 2]
-                let maxBytes = Wire.be64(b, base + 3)
-                let freeFlag = b[base + 0x0c]
-                if freeFlag == 0x80 {
-                    volumes.removeAll { $0.lunID == lunID }
+            case ESASysOp.formatESA.rawValue:
+                deviceName = "B810i"
+                gmtOffsetMinutes = 0
+                volumes.removeAll()
+                diskPackFormatted = false
+                localIPs = ["192.168.10.42", "192.168.11.42"]
+                subnetMask = "255.255.255.0"
+                gateway = "192.168.10.1"
+                mtu = 1500
+                dualDiskRedundancy = false
+                spinDownMinutes = 30
+                yellowThresholdPercent = 85
+                redThresholdPercent = 95
+                realtimeDataCheck = true
+                scrubType = 0
+                scrubParam = 0
+                dimLevel = 15
+                nextUniqueID = 1
+                perLunChapSecrets.removeAll()
+                iscsiAdminUser = ""
+                iscsiAdminPassword = ""
+                inStandby = false
+                powerOffArmed = false
+
+            case ESASysOp.createLUN.rawValue:
+                guard payload.count >= 12 else {
+                    throw ESAError.gortStatusError(status: 2, sense: Self.senseInvalidCDBField)
+                }
+                let maxCap = payload.withUnsafeBytes { Wire.be64($0.bindMemory(to: UInt8.self), 0) }
+                let uid = payload.withUnsafeBytes { Wire.be16($0.bindMemory(to: UInt8.self), 10) }
+                guard maxCap > 0 else {
+                    throw ESAError.gortStatusError(status: 2, sense: Self.senseInvalidCDBField)
+                }
+                if uid > 0, let idx = volumes.firstIndex(where: { $0.uniqueID == uid }) {
+                    volumes[idx].maxBytes = maxCap
+                    diskPackFormatted = true
+                    return
+                }
+                let usedIDs = Set(volumes.map(\.lunID))
+                guard let chosenLUN = (0..<256).map({ UInt8($0) }).first(where: { !usedIDs.contains($0) }) else {
+                    throw ESAError.gortStatusError(status: 2, sense: Self.senseInvalidCDBField)
+                }
+                let allocatedUID: UInt16
+                if uid > 0 {
+                    allocatedUID = uid
+                    if uid >= nextUniqueID { nextUniqueID = uid &+ 1 }
                 } else {
-                    if let idx = volumes.firstIndex(where: { $0.lunID == lunID }) {
-                        volumes[idx].maxBytes = maxBytes
-                    } else {
-                        volumes.append((lunID: lunID, uniqueID: nextUniqueID, name: "LUN \(lunID)", maxBytes: maxBytes))
-                        nextUniqueID += 1
-                    }
-                    if lunID >= nextLunID { nextLunID = lunID &+ 1 }
+                    allocatedUID = nextUniqueID
+                    nextUniqueID &+= 1
                 }
+                volumes.append((
+                    lunID: chosenLUN,
+                    uniqueID: allocatedUID,
+                    name: "Volume\(chosenLUN)",
+                    maxBytes: maxCap,
+                    usedBytes: 0,
+                    singleInitiator: true
+                ))
+                volumes.sort { $0.lunID < $1.lunID }
+                diskPackFormatted = true
+
+            case ESASysOp.deleteLUN.rawValue:
+                guard payload.count >= 3 else {
+                    throw ESAError.gortStatusError(status: 2, sense: Self.senseInvalidCDBField)
+                }
+                let lunID = payload[2]
+                let before = volumes.count
+                volumes.removeAll { $0.lunID == lunID }
+                guard volumes.count != before else {
+                    throw ESAError.gortStatusError(status: 2, sense: Self.senseInvalidCDBField)
+                }
+                perLunChapSecrets.removeValue(forKey: lunID)
+
+            case ESASysOp.partitionFormatESA.rawValue:
+                guard payload.count >= 12 else {
+                    throw ESAError.gortStatusError(status: 2, sense: Self.senseInvalidCDBField)
+                }
+                let rawLun = payload.withUnsafeBytes { Wire.be32($0.bindMemory(to: UInt8.self), 0) }
+                let op = payload.withUnsafeBytes { Wire.be32($0.bindMemory(to: UInt8.self), 4) }
+                let subOp = payload.withUnsafeBytes { Wire.be32($0.bindMemory(to: UInt8.self), 8) }
+                guard rawLun < 256,
+                      let idx = volumes.firstIndex(where: { $0.lunID == UInt8(rawLun) }) else {
+                    throw ESAError.gortStatusError(status: 2, sense: Self.senseInvalidCDBField)
+                }
+                let label: String
+                if payload.count > 0x0c {
+                    label = payload.withUnsafeBytes {
+                        Wire.cString($0.bindMemory(to: UInt8.self), 0x0c, maxLength: min(0x7f, payload.count - 0x0c))
+                    }.trimmingCharacters(in: .whitespacesAndNewlines)
+                } else {
+                    label = ""
+                }
+                if op == 1 && subOp == 0 {
+                    volumes[idx].usedBytes = 0
+                    if !label.isEmpty { volumes[idx].name = label }
+                    diskPackFormatted = true
+                } else if op == 3 {
+                    if !label.isEmpty { volumes[idx].name = label }
+                } else {
+                    throw ESAError.gortStatusError(status: 2, sense: Self.senseInvalidCDBField)
+                }
+
+            case ESASysOp.standbyESA.rawValue:
+                inStandby = true
+
+            case ESASysOp.powerOffESA.rawValue:
+                // FW 2.0.1 sets power-off armed (`HAManager+0x46 = 1`) without calling
+                // transportInactive() until `standbyESA` (0x0d) arrives 500 ms later.
+                powerOffArmed = true
+
+            case 0x01, ESASysOp.restartESA.rawValue:
+                inStandby = false
+                powerOffArmed = false
+
+            case ESASysOp.setUsedCapacity.rawValue:
+                if payload.count >= 12 {
+                    let used = payload.withUnsafeBytes { Wire.be64($0.bindMemory(to: UInt8.self), 0) }
+                    let lunID = UInt8(truncatingIfNeeded: payload.withUnsafeBytes { Wire.be32($0.bindMemory(to: UInt8.self), 8) })
+                    if let idx = volumes.firstIndex(where: { $0.lunID == lunID }) {
+                        volumes[idx].usedBytes = min(used, volumes[idx].maxBytes)
+                    }
+                } else if payload.count >= 9 {
+                    let lunID = payload[0]
+                    let used = payload.withUnsafeBytes { Wire.be64($0.bindMemory(to: UInt8.self), 1) }
+                    if let idx = volumes.firstIndex(where: { $0.lunID == lunID }) {
+                        volumes[idx].usedBytes = min(used, volumes[idx].maxBytes)
+                    }
+                }
+
+            case ESASysOp.getNextUniqueLUNID.rawValue:
+                break
+
+            default:
+                throw ESAError.gortStatusError(status: 2, sense: Self.senseInvalidCDBField)
             }
-        }
-    }
-
-    private func handleSetLUNName(_ payload: Data) {
-        guard payload.count >= 6 else { return }
-        let lunID = payload[5]
-        let bytes = Array(payload[6..<payload.count])
-        let name = bytes.withUnsafeBufferPointer { Wire.cString($0, 0, maxLength: 80) }
-        if let idx = volumes.firstIndex(where: { $0.lunID == lunID }) {
-            volumes[idx].name = name
         } else {
-            volumes.append((lunID: lunID, uniqueID: nextUniqueID, name: name, maxBytes: 0))
-            nextUniqueID += 1
+            throw ESAError.gortStatusError(status: 2, sense: Self.senseInvalidCDBField)
         }
     }
 
-    private func buildModePage(_ sub: ESASubPage?) throws -> [UInt8] {
-        let tb: UInt64 = 1_000_000_000_000
-        switch sub {
-        case .protocolVersion:
-            return [0x7a, 0x06, 0x00, 0x02, 0x00, 0x0b] // 0.11
+    private static func decodeLUNName(_ raw: [UInt8]) -> String {
+        guard !raw.isEmpty else { return "" }
+        if raw.count >= 4 && raw[0] != 0 && raw[1] == 0 && raw[2] == 0 && raw[3] == 0 {
+            var scalars: [UnicodeScalar] = []
+            var off = 0
+            while off + 3 < raw.count {
+                let code = UInt32(raw[off]) | (UInt32(raw[off + 1]) << 8)
+                    | (UInt32(raw[off + 2]) << 16) | (UInt32(raw[off + 3]) << 24)
+                if code == 0 { break }
+                if let sc = UnicodeScalar(code) { scalars.append(sc) }
+                off += 4
+            }
+            return String(String.UnicodeScalarView(scalars))
+        }
+        if raw.count >= 2 && raw[0] == 0 && raw[1] != 0 {
+            var units: [UInt16] = []
+            var off = 0
+            while off + 1 < raw.count {
+                let u = (UInt16(raw[off]) << 8) | UInt16(raw[off + 1])
+                if u == 0 { break }
+                units.append(u)
+                off += 2
+            }
+            return String(decoding: units, as: UTF16.self)
+        }
+        if raw.count >= 2 && raw[0] != 0 && raw[1] == 0 {
+            var units: [UInt16] = []
+            var off = 0
+            while off + 1 < raw.count {
+                let u = UInt16(raw[off]) | (UInt16(raw[off + 1]) << 8)
+                if u == 0 { break }
+                units.append(u)
+                off += 2
+            }
+            return String(decoding: units, as: UTF16.self)
+        }
+        return raw.withUnsafeBufferPointer { Wire.cString($0, 0, maxLength: raw.count) }
+    }
 
-        case .configurationInfo:
+    private static func ipv4Octets(_ s: String) -> [UInt8]? {
+        let parts = s.split(separator: ".").map(String.init)
+        guard parts.count == 4 else { return nil }
+        let octets = parts.compactMap { UInt8($0) }
+        return octets.count == 4 ? octets : nil
+    }
+
+    private func buildModePage(_ subRaw: UInt8) throws -> [UInt8] {
+        let tb: UInt64 = 1_000_000_000_000
+        let totalProt: UInt64 = diskPackFormatted ? 40 * tb : 0
+        let usedProt: UInt64 = !diskPackFormatted
+            ? 0
+            : (scenario == .lowSpaceWarning ? 35 * tb : min(totalProt, volumes.reduce(0) { $0 + $1.usedBytes }))
+        let freeProt: UInt64 = totalProt > usedProt ? totalProt - usedProt : 0
+
+        switch subRaw {
+        case 0x06: // protocolVersion (2.1)
+            return [0x7a, 0x06, 0x00, 0x02, 0x02, 0x01]
+
+        case 0x01: // configurationInfo ([6] = 0x00 -> 256 max LUNs)
             var b = [UInt8](repeating: 0, count: 0x1c)
             b[0] = 0x7a; b[1] = 0x01; Wire.putBE16(&b, 2, 0x18)
             b[4] = 8  // 8 bays on B810i
-            b[6] = 16 // max 16 LUNs
-            Wire.putBE64(&b, 7, 64 * tb)
+            b[6] = 0x00 // 256 max LUNs (SystemManager+0x1c4 = 0x100)
+            Wire.putBE64(&b, 7, diskPackFormatted ? maxLUNSize : 0)
             Wire.putBE32(&b, 0x14, 1)
             return b
 
-        case .firmwareInfo:
+        case 0x08: // firmwareInfo (FW 2.0.1)
             var b = [UInt8](repeating: 0, count: 0x13a)
             b[0] = 0x7a; b[1] = 0x08; Wire.putBE16(&b, 2, 0x136)
-            b[4] = 3; b[5] = 5; Wire.putBE16(&b, 6, 11408)
-            let date = Array("Oct 14 2020".utf8)
+            b[4] = 2; b[5] = 0; Wire.putBE16(&b, 6, 50_795) // 0xc66b
+            let date = Array("Jul 15 2021,23:08:41".utf8)
             b.replaceSubrange(10..<(10 + date.count), with: date)
-            let arch = Array("arm-marvell".utf8)
+            let arch = Array("ArmMarvell     ".utf8)
             b.replaceSubrange(0x2a..<(0x2a + arch.count), with: arch)
-            let ver = Array("3.5.19 [8.11408]".utf8)
+            let ver = Array("2.0.1".utf8)
             b.replaceSubrange(0x3a..<(0x3a + ver.count), with: ver)
-            Wire.putBE32(&b, 0xba, 0x8008_0005)
+            Wire.putBE32(&b, 0xba, 0xf8ef_fdff)
+            Wire.putBE32(&b, 0xc2, 0x0000_0001)
+            Wire.putBE32(&b, 0xca, 0x0000_098f)
+            Wire.putBE32(&b, 0xce, 0x0001_c66b)
             return b
 
-        case .systemSettings:
+        case 0x05: // systemSettings
             return Array(ESAModePageCodec.generateSystemSettings(
                 timestamp: UInt32(Date().timeIntervalSince1970),
-                gmtOffsetMinutes: 0,
+                gmtOffsetMinutes: Int16(clamping: gmtOffsetMinutes),
                 name: deviceName
             ))
 
-        case .statusInfo:
+        case 0x09: // statusInfo
             var b = [UInt8](repeating: 0, count: 0x18)
             b[0] = 0x7a; b[1] = 0x09; Wire.putBE16(&b, 2, 0x14)
             let flags: ESAStatusFlags
@@ -1961,43 +2323,85 @@ public actor SimulatedB810iTransport: GortTransport {
             Wire.putBE32(&b, 8, relayout)
             return b
 
-        case .capacityInfo:
+        case 0x02: // capacityInfo
             var b = [UInt8](repeating: 0, count: 0x48)
             b[0] = 0x7a; b[1] = 0x02; Wire.putBE16(&b, 2, 0x44)
-            let totalProt: UInt64 = 40 * tb
-            let usedProt: UInt64 = (scenario == .lowSpaceWarning) ? 35 * tb : 18_400_000_000_000
-            let freeProt: UInt64 = totalProt - usedProt
             Wire.putBE64(&b, 0x04, freeProt)
             Wire.putBE64(&b, 0x0c, usedProt)
             Wire.putBE64(&b, 0x14, totalProt)
-            Wire.putBE64(&b, 0x1c, 16 * tb) // overhead + dual-disk protection
+            Wire.putBE64(&b, 0x1c, 16 * tb)
             Wire.putBE64(&b, 0x24, freeProt)
             Wire.putBE64(&b, 0x2c, usedProt)
             Wire.putBE64(&b, 0x34, totalProt)
             return b
 
-        case .options:
-            var b = [UInt8](repeating: 0, count: 0x0d)
-            b[0] = 0x7a; b[1] = 0x30; Wire.putBE16(&b, 2, 0x09)
-            b[4] = 85; b[5] = 95; b[6] = 0x10
-            return b
+        case 0x30: // options
+            return Array(ESAModePageCodec.generateOptions(
+                yellowWhole: yellowThresholdPercent,
+                redWhole: redThresholdPercent,
+                realtimeDataCheck: realtimeDataCheck,
+                scrubType: scrubType,
+                scrubParam: scrubParam
+            ))
 
-        case .options2:
+        case 0x31: // options2 — unformatted returns 512 zeros; formatted ALWAYS zeros [0x0e..0x29]
             var b = [UInt8](repeating: 0, count: 0x200)
+            guard diskPackFormatted else { return b }
             b[0] = 0x7a; b[1] = 0x31; Wire.putBE16(&b, 2, 0x1fc)
-            Wire.putBE64(&b, 4, 0x1) // Dual disk redundancy enabled (FeatureStates bit 0)
-            Wire.putBE16(&b, 0x0c, 0)    // Spindown disabled
-            Wire.putBE32(&b, 0x0e, 0xC0A8_0A2A) // 192.168.10.42
-            Wire.putBE32(&b, 0x12, 0xFFFF_FF00) // 255.255.255.0
-            Wire.putBE32(&b, 0x16, 0xC0A8_0A01) // 192.168.10.1
-            Wire.putBE16(&b, 0x1a, 9000)        // Jumbo frames
-            Wire.putBE32(&b, 0x1c, 0xC0A8_0B2A) // 192.168.11.42
-            Wire.putBE32(&b, 0x20, 0xFFFF_FF00)
-            Wire.putBE32(&b, 0x24, 0x0000_0000)
-            Wire.putBE16(&b, 0x28, 9000)
+            let mask: UInt64 = (dualDiskRedundancy ? 0x1 : 0) | (spinDownMinutes > 0 ? 0x2 : 0)
+            Wire.putBE64(&b, 4, mask)
+            Wire.putBE16(&b, 0x0c, spinDownMinutes)
             return b
 
-        case .slotInfo2:
+        case 0x03: // slotInfo (legacy 0x48 stride)
+            let count = 8
+            let stride = 0x48
+            var b = [UInt8](repeating: 0, count: 5 + count * stride)
+            b[0] = 0x7a; b[1] = 0x03; Wire.putBE16(&b, 2, UInt16(b.count - 4))
+            b[4] = UInt8(count)
+            let specs: [(UInt8, UInt16, String, UInt64)] = [
+                (0x03, 34, "WD Red Plus WD120EFBX", 12 * tb),
+                (0x03, 35, "WD Red Plus WD120EFBX", 12 * tb),
+                (0x03, 36, "WD Red Plus WD120EFBX", 12 * tb),
+                (0x03, 35, "Seagate IronWolf ST12000VN", 12 * tb),
+                (scenario == .driveFailedCritical ? 0x06 : (scenario == .rebuilding ? 0x04 : 0x03), 38, "Seagate IronWolf ST8000VN", 8 * tb),
+                (0x87, 0, "", 0),
+                (0x03, 31, "Samsung SSD 870 EVO 1TB", 1 * tb),
+                (0x03, 32, "Samsung SSD 870 EVO 1TB", 1 * tb)
+            ]
+            for (idx, sp) in specs.enumerated() {
+                let off = 5 + idx * stride
+                b[off + 2] = UInt8(idx)
+                b[off + 0x13] = sp.0
+                if sp.3 > 0 {
+                    Wire.putBE64(&b, off + 3, sp.3)
+                    Wire.putBE64(&b, off + 0x0b, sp.3)
+                    let m = Array(sp.2.utf8.prefix(0x10))
+                    b.replaceSubrange((off + 0x34)..<(off + 0x34 + m.count), with: m)
+                    b[off + 0x46] = UInt8(truncatingIfNeeded: sp.1)
+                }
+            }
+            return b
+
+        case 0x11: // diskPackInfo (0x1cd bytes = 5 + 8 * 0x39)
+            let count = 8
+            let stride = 0x39
+            var b = [UInt8](repeating: 0, count: 5 + count * stride)
+            b[0] = 0x7a; b[1] = 0x11; Wire.putBE16(&b, 2, UInt16(b.count - 4))
+            b[4] = UInt8(count)
+            let caps: [UInt64] = [12 * tb, 12 * tb, 12 * tb, 12 * tb, 8 * tb, 0, 1 * tb, 1 * tb]
+            for i in 0..<count {
+                let off = 5 + i * stride
+                if caps[i] > 0 {
+                    b[off + 1] = 0x39
+                    Wire.putBE64(&b, off + 0x2f, caps[i])
+                } else {
+                    b[off + 2] = 0x80 | UInt8(i)
+                }
+            }
+            return b
+
+        case 0x35: // slotInfo2
             let stride = 0x6c
             var b = [UInt8](repeating: 0, count: 0x0c + 8 * stride)
             b[0] = 0x7a; b[1] = 0x35
@@ -2012,8 +2416,8 @@ public actor SimulatedB810iTransport: GortTransport {
                 (0x03, .hdd, 35, "Seagate IronWolf ST12000VN", "ZA29X110", 12 * tb),
                 (scenario == .driveFailedCritical ? 0x06 : (scenario == .rebuilding ? 0x04 : 0x03),
                  .hdd, 38, "Seagate IronWolf ST8000VN", "ZA11F892", 8 * tb),
-                (0x07, .unknown, 0, "", "", 0), // Empty bay 6
-                (0x03, .ssd, 31, "Samsung SSD 870 EVO 1TB", "S626NJ0R1", 1 * tb), // Data-Aware Tiering SSD
+                (0x07, .unknown, 0, "", "", 0),
+                (0x03, .ssd, 31, "Samsung SSD 870 EVO 1TB", "S626NJ0R1", 1 * tb),
                 (0x03, .ssd, 32, "Samsung SSD 870 EVO 1TB", "S626NJ0R2", 1 * tb)
             ]
 
@@ -2025,8 +2429,6 @@ public actor SimulatedB810iTransport: GortTransport {
                 b[off + 8] = sp.1.rawValue
                 b[off + 9] = sp.2
                 b[off + 10] = sp.1 == .ssd ? 98 : 100
-                // OEM rotational-speed codes (Dashboard multiplies by 200):
-                // HDD 36 = 7200 RPM, SSD 1 = non-rotating, empty bay 0 = unknown.
                 b[off + 11] = sp.5 > 0 ? (sp.1 == .ssd ? 1 : 36) : 0
                 let vm = Array(sp.3.utf8.prefix(0x2b))
                 b.replaceSubrange((off + 0x0c)..<(off + 0x0c + vm.count), with: vm)
@@ -2039,113 +2441,77 @@ public actor SimulatedB810iTransport: GortTransport {
             }
             return b
 
-        case .lunInfo, .lunInfo2:
-            // B810i firmware serves the v1 LUN page (0x04) with used-capacity at +0x0b.
-            // Newer generations use 0x07 with partition metadata. Serve whichever was requested.
-            let isV1 = (sub == .lunInfo)
-            var records: [[UInt8]] = []
-            let tb: UInt64 = 1_000_000_000_000
-            for v in volumes {
-                var rec = [UInt8](repeating: 0, count: 0x13)
-                rec[0] = 0x11
-                rec[1] = 0x00
-                rec[2] = v.lunID
-                let maxCap: UInt64 = v.maxBytes > 0 ? v.maxBytes : (v.lunID == 0 ? 16 * tb : 32 * tb)
-                Wire.putBE64(&rec, 3, maxCap)
-                if isV1 {
-                    Wire.putBE64(&rec, 0x0b, maxCap / 2) // used-capacity BE64
-                } else {
-                    rec[0x0b] = 2
-                    rec[0x0c] = 1
-                    rec[0x0d] = 0x80
-                    Wire.putBE16(&rec, 0x0e, v.uniqueID)
-                }
-                records.append(rec)
+        case 0x04: // lunInfo — 0x9d array aggregate (slot 0 = totalProt / 0 when formatted & non-empty)
+            let slotRecords = 8
+            let recordLen = 0x13
+            var b = [UInt8](repeating: 0, count: 5 + slotRecords * recordLen)
+            b[0] = 0x7a; b[1] = 0x04
+            Wire.putBE16(&b, 2, UInt16(b.count - 4))
+            let active = diskPackFormatted && !volumes.isEmpty
+            b[4] = active ? 1 : 0
+            if active {
+                let off = 5
+                b[off] = 0x00
+                b[off + 1] = 0x11
+                b[off + 2] = 0x00
+                Wire.putBE64(&b, off + 3, totalProt)
+                Wire.putBE64(&b, off + 0x0b, 0)
             }
-            if records.isEmpty {
-                var rec0 = [UInt8](repeating: 0, count: 0x13)
-                rec0[0] = 0x11; rec0[2] = 0
-                Wire.putBE64(&rec0, 3, 16 * tb)
-                if isV1 {
-                    Wire.putBE64(&rec0, 0x0b, 8 * tb)
-                } else {
-                    rec0[0x0b] = 2; rec0[0x0c] = 1; rec0[0x0d] = 0x80
-                    Wire.putBE16(&rec0, 0x0e, 1001)
-                }
-                records.append(rec0)
-            }
-            return Array(ESAModePageCodec.generateLUNInfoPage(records: records, subPage: isV1 ? 0x04 : 0x07))
-
-        case .networkInterfaces:
-            var b = [UInt8](repeating: 0, count: 0x148)
-            b[0] = 0x7a; b[1] = 0x32; Wire.putBE16(&b, 2, 0x144)
-            Wire.putBE32(&b, 4, 2)
-            // Port 1 (Management + iSCSI)
-            Wire.putBE32(&b, 0x08 + 0x00, 3)
-            Wire.putBE32(&b, 0x08 + 0x04, 1)
-            Wire.putBE32(&b, 0x08 + 0x08, 0xC0A8_0A2A)
-            Wire.putBE32(&b, 0x08 + 0x0c, 0xFFFF_FF00)
-            Wire.putBE32(&b, 0x08 + 0x10, 0xC0A8_0A01)
-            Wire.putBE32(&b, 0x08 + 0x1c, 9000)
-            let p1 = Array("Port 1 (iSCSI / Mgmt)".utf8)
-            b.replaceSubrange((0x08 + 0x20)..<(0x08 + 0x20 + p1.count), with: p1)
-            // Port 2 (iSCSI Multipath)
-            Wire.putBE32(&b, 0x58 + 0x00, 3)
-            Wire.putBE32(&b, 0x58 + 0x04, 2)
-            Wire.putBE32(&b, 0x58 + 0x08, 0xC0A8_0B2A)
-            Wire.putBE32(&b, 0x58 + 0x0c, 0xFFFF_FF00)
-            Wire.putBE32(&b, 0x58 + 0x1c, 9000)
-            let p2 = Array("Port 2 (iSCSI Data)".utf8)
-            b.replaceSubrange((0x58 + 0x20)..<(0x58 + 0x20 + p2.count), with: p2)
             return b
 
-        case .systemInfo:
-            // 0x33 ESASystemInfo (parse @ 0x10009c07e): uptime @+8, temperature
-            // @+0x0c (OEM <Temperature>), unexported counter @+0x10 (0 live).
-            var b = [UInt8](repeating: 0, count: 0x18)
-            b[0] = 0x7a; b[1] = 0x33; Wire.putBE16(&b, 2, 0x14)
-            Wire.putBE32(&b, 8, 1_209_600)       // uptime: 14 days
-            Wire.putBE32(&b, 0x0c, 36)           // temperature °C (illustrative)
-            Wire.putBE32(&b, 0x10, 0)            // unexported counter (0 on fw 2.0.1)
+        case 0x15: // lunMappingInfo — empty name on FW 2.0.1
+            guard let vol = volumes.first else {
+                throw ESAError.gortStatusError(status: 2, sense: Self.senseInvalidCDBField)
+            }
+            return Array(ESAModePageCodec.generateLUNMapping(lunID: vol.lunID, index: vol.uniqueID, name: ""))
+
+        case 0x32: // networkInterfaces
+            let labels = ["Port 1 (iSCSI / Mgmt)", "Port 2 (iSCSI Data)"]
+            let infos: [ESANetworkInterfaceInfo] = (0..<2).map { idx in
+                let ip = idx < localIPs.count ? localIPs[idx] : "0.0.0.0"
+                let active = !ip.isEmpty && ip != "0.0.0.0"
+                return ESANetworkInterfaceInfo(
+                    id: idx,
+                    ipAddress: ip,
+                    subnetMask: active ? subnetMask : "0.0.0.0",
+                    gateway: active && idx == 0 ? gateway : "0.0.0.0",
+                    mtu: active ? UInt32(mtu) : 0,
+                    macOrName: active ? labels[idx] : ""
+                )
+            }
+            return Array(ESAModePageCodec.generateNetworkInterfaces(infos))
+
+        case 0x33: // systemInfo (0x14 bytes)
+            var b = [UInt8](repeating: 0, count: 0x14)
+            b[0] = 0x7a; b[1] = 0x33; Wire.putBE16(&b, 2, 0x10)
+            b[4] = 0x14; b[6] = 0x01
+            Wire.putBE32(&b, 8, 1_209_600)
+            Wire.putBE32(&b, 12, 36)
             return b
 
-        case .systemPerformance:
-            // 0x34 ESASystemPerformance (parse @ 0x10009c182): four BE32 fields
-            // per OEM GetPerformance XML — iops @+8, readThroughput @+12,
-            // writeThroughput @+16, unexported @+20, tierIops (extended) @+24.
-            // Mock values are illustrative only; live idle reads all zero.
-            var b = [UInt8](repeating: 0, count: 0x20)
+        case 0x34: // systemPerformance (0x1c bytes)
+            var b = [UInt8](repeating: 0, count: 0x1c)
             b[0] = 0x7a; b[1] = 0x34; Wire.putBE16(&b, 2, 0x18)
-            Wire.putBE16(&b, 6, 2)
-            Wire.putBE32(&b, 8, 128)             // iops (illustrative)
-            Wire.putBE32(&b, 12, 4096)           // read throughput (illustrative)
-            Wire.putBE32(&b, 16, 2048)           // write throughput (illustrative)
-            Wire.putBE32(&b, 0x18, 0)            // tier iops
+            b[4] = 0x1c; b[6] = 0x02
+            Wire.putBE32(&b, 8, 128)
+            Wire.putBE32(&b, 12, 4096)
+            Wire.putBE32(&b, 16, 2048)
+            b[20] = 0x23
             return b
 
-        case .eventLogOrSerial:
-            // 0x80 ESAEventMessages — StateChange records, byte-exact per the
-            // generate path (generate @ 0x1000a1020 / ESAStateChange @ 0x1000a0cf2).
-            let entries: [ESAEventLogEntry] = {
-                var e = [
-                    ESAEventLogEntry(index: 0, recordSizeMinusOne: 6, type: 0x01, eventID: 0x0000_000A, state: 0x01),
-                    ESAEventLogEntry(index: 1, recordSizeMinusOne: 6, type: 0x01, eventID: 0x0000_0011, state: 0x03)
-                ]
-                if scenario == .rebuilding {
-                    e.append(ESAEventLogEntry(index: 2, recordSizeMinusOne: 6, type: 0x01, eventID: 0x0000_0014, state: 0x05))
-                }
-                if scenario == .driveFailedCritical {
-                    e.append(ESAEventLogEntry(index: 3, recordSizeMinusOne: 6, type: 0x01, eventID: 0x0000_001F, state: 0x07))
-                }
-                return e
-            }()
-            return Array(ESAModePageCodec.generateEventLog(entries: entries, messageIndex: 1))
+        case 0x38: // controllerCard (0x55 bytes)
+            var b = [UInt8](repeating: 0, count: 0x55)
+            b[0] = 0x7a; b[1] = 0x38; b[2] = 0x00; b[3] = 0x51
+            b[4] = 0x55; b[6] = 0x01; b[8] = 0x01
+            if !localIPs.isEmpty { b[0x4e] = 0x02 }
+            return b
+
+        case 0x82: // kernelInterface no-op
+            return []
 
         default:
-            var empty = [UInt8](repeating: 0, count: 8)
-            empty[0] = 0x7a
-            empty[1] = sub?.rawValue ?? 0
-            return empty
+            // Reject phantom/unimplemented sub-pages (0x07, 0x0a, 0x0b, 0x12, 0x14, 0x80) and unknowns
+            throw ESAError.gortStatusError(status: 2, sense: Self.senseInvalidCDBField)
         }
     }
 }

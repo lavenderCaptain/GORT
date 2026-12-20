@@ -72,9 +72,21 @@ struct GortKitConformanceTests {
         let parsedAdmin = try ESAModePageCodec.parseISCSIAdmin(admin)
         #expect(parsedAdmin.fieldA == "iq2010" && parsedAdmin.fieldB == "initiatorA")
 
-        let chap = ESAModePageCodec.generateSetCHAP(secret: "secret123", flag: 1)
+        let chap = ESAModePageCodec.generateSetCHAP(lunID: 2, secret: "secret123")
         let parsedChap = try ESAModePageCodec.parseSetCHAP(chap)
-        #expect(parsedChap.secret == "secret123" && parsedChap.flag == 1)
+        #expect(parsedChap.secret == "secret123" && parsedChap.flag == 2)
+
+        let si = ESAModePageCodec.generateSetSingleInitiator(lunID: 4, enforce: true)
+        let parsedSI = try ESAModePageCodec.parseSetSingleInitiator(si)
+        #expect(parsedSI.count == 1 && parsedSI[0].lunID == 4 && parsedSI[0].enforce == true)
+        var badVersionSI = Array(si)
+        badVersionSI[4] = 0x02
+        #expect(throws: ESAError.self) {
+            _ = try ESAModePageCodec.parseSetSingleInitiator(Data(badVersionSI))
+        }
+        #expect(throws: ESAError.self) {
+            _ = try ESAModePageCodec.parseSetSingleInitiator(Data(si.prefix(6)))
+        }
 
         let lmap = ESAModePageCodec.generateLUNMapping(lunID: 5, index: 0x1234, name: "VolA")
         let parsedMap = try ESAModePageCodec.parseLUNMapping(lmap)
@@ -130,10 +142,15 @@ struct GortKitConformanceTests {
         #expect(Set(before.volumes.map { $0.maxCapacityBytes }).count > 1) // mixed sizes
 
         try await client.resizeLUNs(newSizeInTiB: 17)
+        // Wait twice or check cleanly: on FW 2.0.1 resizeLUNs is destructive
+        // (wipes all volumes, sets maxLUNSize, leaves disk pack unformatted).
         let after = try await client.pollSnapshot()
+        let after2 = try await client.pollSnapshot()
         let tiB17: UInt64 = 17 << 40
-        #expect(after.volumes.count == before.volumes.count)
-        #expect(after.volumes.allSatisfy { $0.maxCapacityBytes == tiB17 })
+        #expect(after.configuration.maxLUNSize == 0) // 0x01 reports 0 while unformatted
+        #expect(await sim.maxLUNSize == tiB17)
+        #expect(after.capacity.totalProtected == 0)
+        #expect(after2.volumes.isEmpty)
     }
 
     @Test("Options2: dual-disk is FeatureStates bit 0; mask round-trip preserves other bits")
@@ -166,7 +183,10 @@ struct GortKitConformanceTests {
         #expect(snap.bays[6].diskKind == .ssd)
         #expect(snap.status.severity == .critical)
         #expect(snap.volumes.count == 2)
-        #expect(snap.options2.port1MTU == 9000)
+        // FW 2.0.1 zeros network fields [0x0e..0x29] on 0x31; live network lives in 0x32.
+        #expect(snap.options2.port1IPAddress == "0.0.0.0")
+        #expect(snap.options2.port1MTU == 0)
+        #expect(snap.networkInterfaces.first?.mtu == 9000)
         // FeatureStates bit 0 = dual-disk redundancy (sim sends mask 0x1).
         #expect(snap.options2.dualDiskRedundancy == true)
         // Sim's raw dim value 15 must surface as OEM position 7/10.
@@ -191,7 +211,7 @@ struct GortKitConformanceTests {
         // 0xea 0x22 User Event Log fetch + parser round-trip
         let rawLog = try await client.fetchUserEventLog()
         let parsedLog = UserEventLogParser.parse(rawLog)
-        #expect(parsedLog.software == "3.5.19 [8.11408]")
+        #expect(parsedLog.software == "2.0.1")
         #expect(parsedLog.declaredNumRecords == 4)
         #expect(parsedLog.records.count == 4)
         #expect(parsedLog.records[0].code == 500)
@@ -547,5 +567,216 @@ struct GortKitConformanceTests {
         // Second consecutive clean empty poll: this is treated as a genuine empty state.
         let secondEmpty = try await client.pollSnapshot()
         #expect(secondEmpty.volumes.isEmpty, "repeated empty polls should be accepted")
+    }
+
+    @Test("addVolume executes 0xea 0x20 -> 0xea 0x12 -> 0xea 0x83 -> 0xea 0x10 -> 0x55 0x0d")
+    func addVolumeWirePipeline() async throws {
+        actor WireSpyTransport: GortTransport {
+            let backing = SimulatedB810iTransport(scenario: .healthy, readOnlyLocked: false)
+            var ops: [String] = []
+            var hostDescription: String { "spy-sim" }
+            var isReadOnlyLocked: Bool { false }
+            func setReadOnlyLocked(_ locked: Bool) {}
+            func connect() async throws {}
+            func disconnect() async {}
+            func dataIn(cdb: [UInt8], expectedLength: UInt32) async throws -> Data {
+                if cdb.count >= 4 {
+                    ops.append(String(format: "IN:%02x:%02x", cdb[0], cdb[3]))
+                }
+                return try await backing.dataIn(cdb: cdb, expectedLength: expectedLength)
+            }
+            func dataOut(cdb: [UInt8], payload: Data, operationName: String) async throws {
+                if cdb.count >= 4 {
+                    ops.append(String(format: "OUT:%02x:%02x", cdb[0], cdb[3]))
+                }
+                try await backing.dataOut(cdb: cdb, payload: payload, operationName: operationName)
+            }
+            func recordedOps() -> [String] { ops }
+        }
+
+        let spy = WireSpyTransport()
+        let client = GortClient(transport: spy)
+        let lun = try await client.addVolume(name: "Scratch", maxCapacityBytes: 4_000_000_000_000)
+        #expect(lun == 2)
+        #expect(await spy.recordedOps() == [
+            "IN:ea:20",
+            "OUT:ea:12",
+            "IN:ea:83",
+            "OUT:ea:10",
+            "OUT:55:0d",
+        ])
+
+        let snap = try await client.pollSnapshot()
+        let created = snap.volumes.first { $0.lunID == 2 }
+        #expect(created != nil)
+        #expect(created?.name == "Scratch")
+        #expect(created?.maxCapacityBytes == 4_000_000_000_000)
+    }
+
+    @Test("deleteVolume sends 0xea 0x13 with [be16(uniqueID), lunID, 0]")
+    func deleteVolumeWirePipeline() async throws {
+        actor DeleteSpyTransport: GortTransport {
+            let backing = SimulatedB810iTransport(scenario: .healthy, readOnlyLocked: false)
+            var lastDeleteCDB: [UInt8] = []
+            var lastDeletePayload: [UInt8] = []
+            var hostDescription: String { "del-sim" }
+            var isReadOnlyLocked: Bool { false }
+            func setReadOnlyLocked(_ locked: Bool) {}
+            func connect() async throws {}
+            func disconnect() async {}
+            func dataIn(cdb: [UInt8], expectedLength: UInt32) async throws -> Data {
+                try await backing.dataIn(cdb: cdb, expectedLength: expectedLength)
+            }
+            func dataOut(cdb: [UInt8], payload: Data, operationName: String) async throws {
+                if cdb.first == 0xea, cdb.count >= 4, cdb[3] == ESASysOp.deleteLUN.rawValue {
+                    lastDeleteCDB = cdb
+                    lastDeletePayload = Array(payload)
+                }
+                try await backing.dataOut(cdb: cdb, payload: payload, operationName: operationName)
+            }
+            func captured() -> ([UInt8], [UInt8]) { (lastDeleteCDB, lastDeletePayload) }
+        }
+
+        let spy = DeleteSpyTransport()
+        let client = GortClient(transport: spy)
+        try await client.deleteVolume(1, uniqueID: 1002)
+        let (cdb, payload) = await spy.captured()
+        #expect(cdb.count >= 4 && cdb[0] == 0xea && cdb[3] == 0x13)
+        #expect(payload == [0x03, 0xea, 0x01, 0x00]) // 1002 = 0x03ea, lunID = 1
+
+        let snap = try await client.pollSnapshot()
+        #expect(snap.volumes.map(\.lunID) == [0])
+    }
+
+    @Test("updateNetworkInterfaces writes 0x55 0x32 with MTU clamping while 0x31 stays zeroed")
+    func updateNetworkInterfacesVia32() async throws {
+        let sim = SimulatedB810iTransport(scenario: .healthy, readOnlyLocked: false)
+        let client = GortClient(transport: sim)
+
+        let updated = [
+            ESANetworkInterfaceInfo(
+                id: 0,
+                ipAddress: "10.0.1.50",
+                subnetMask: "255.255.255.0",
+                gateway: "10.0.1.1",
+                mtu: 12000, // clamps to 9000
+                macOrName: "Port 1"
+            ),
+            ESANetworkInterfaceInfo(
+                id: 1,
+                ipAddress: "10.0.2.50",
+                subnetMask: "255.255.255.0",
+                gateway: "0.0.0.0",
+                mtu: 500, // clamps to 1500
+                macOrName: "Port 2"
+            )
+        ]
+        try await client.updateNetworkInterfaces(updated)
+        let snap = try await client.pollSnapshot()
+        #expect(snap.networkInterfaces[0].ipAddress == "10.0.1.50")
+        #expect(snap.networkInterfaces[0].gateway == "10.0.1.1")
+        #expect(snap.networkInterfaces[0].mtu == 9000)
+        #expect(snap.networkInterfaces[1].ipAddress == "10.0.2.50")
+        #expect(snap.options2.port1IPAddress == "0.0.0.0")
+        #expect(snap.options2.port1MTU == 0)
+    }
+
+    @Test("Config maxLUNCount 0 decodes to 256 and >16 LUNs provision cleanly via paged 0x83")
+    func max256LUNsAndMultiBatch0x83() async throws {
+        let cfg = ESAConfigurationPage(maxSlotCount: 8, maxLUNCount: 0, maxLUNSize: 0)
+        #expect(cfg.effectiveMaxLUNCount == 256)
+
+        let sim = SimulatedB810iTransport(scenario: .healthy, readOnlyLocked: false)
+        let client = GortClient(transport: sim)
+        let initial = try await client.pollSnapshot()
+        #expect(initial.configuration.maxLUNCount == 0)
+        #expect(initial.configuration.effectiveMaxLUNCount == 256)
+
+        for i in 2..<18 {
+            let assigned = try await client.addVolume(name: "Vol\(i)", maxCapacityBytes: 1_000_000_000_000)
+            #expect(assigned == UInt8(i))
+        }
+        let snap = try await client.pollSnapshot()
+        #expect(snap.volumes.count == 18)
+        #expect(snap.volumes.last?.lunID == 17)
+        #expect(snap.volumes.last?.name == "Vol17")
+    }
+
+    @Test("Standby filter blocks 0x5a 0x01, 0x55 0x05, and 0xea 0x21 with Not Ready sense")
+    func standbyFilterBlocksCommands() async throws {
+        let sim = SimulatedB810iTransport(scenario: .healthy, readOnlyLocked: false)
+        let client = GortClient(transport: sim)
+        try await client.standby()
+
+        await #expect {
+            _ = try await sim.dataIn(cdb: ESACDB.modeSense10(subPage: 0x01, allocationLength: 0x20), expectedLength: 0x20)
+        } throws: { err in
+            guard case let ESAError.gortStatusError(status, sense) = err else { return false }
+            return status == 2 && sense.count >= 13 && sense[2] == 0x02 && sense[12] == 0x04
+        }
+
+        let sysPage = ESAModePageCodec.generateSystemSettings(timestamp: 100, gmtOffsetMinutes: 0, name: "X")
+        await #expect {
+            try await sim.dataOut(
+                cdb: ESACDB.modeSelect10(subPage: 0x05, payloadLength: UInt16(sysPage.count)),
+                payload: sysPage,
+                operationName: "Rename"
+            )
+        } throws: { err in
+            guard case let ESAError.gortStatusError(status, sense) = err else { return false }
+            return status == 2 && sense.count >= 13 && sense[2] == 0x02 && sense[12] == 0x04
+        }
+
+        await #expect {
+            _ = try await client.getDimLevel()
+        } throws: { err in
+            guard case let ESAError.gortStatusError(status, sense) = err else { return false }
+            return status == 2 && sense.count >= 13 && sense[2] == 0x02 && sense[12] == 0x04
+        }
+    }
+
+    @Test("FW 2.0.1 strict allowlist rejects phantom 0x5a and 0x55 sub-pages with 0x05/0x24")
+    func phantomSubpagesRejected() async throws {
+        let sim = SimulatedB810iTransport(scenario: .healthy, readOnlyLocked: false)
+
+        for sub: UInt8 in [0x07, 0x0a, 0x0b, 0x12, 0x14, 0x80] {
+            await #expect {
+                _ = try await sim.dataIn(cdb: ESACDB.modeSense10(subPage: sub, allocationLength: 0x40), expectedLength: 0x40)
+            } throws: { err in
+                guard case let ESAError.gortStatusError(status, sense) = err else { return false }
+                return status == 2 && sense.count >= 13 && sense[2] == 0x05 && sense[12] == 0x24
+            }
+        }
+
+        for sub: UInt8 in [0x04, 0x07, 0x15] {
+            var buf = [UInt8](repeating: 0, count: 0x20)
+            buf[0] = 0x7a; buf[1] = sub; buf[3] = 0x1c
+            await #expect {
+                try await sim.dataOut(
+                    cdb: ESACDB.modeSelect10(subPage: sub, payloadLength: UInt16(buf.count)),
+                    payload: Data(buf),
+                    operationName: "Phantom"
+                )
+            } throws: { err in
+                guard case let ESAError.gortStatusError(status, sense) = err else { return false }
+                return status == 2 && sense.count >= 13 && sense[2] == 0x05 && sense[12] == 0x24
+            }
+        }
+    }
+
+    @Test("formatAllVolumes (0xea 0x02) factory-resets config and clears all LUNs")
+    func formatAllVolumesFactoryReset() async throws {
+        let sim = SimulatedB810iTransport(scenario: .healthy, readOnlyLocked: false)
+        let client = GortClient(transport: sim)
+
+        try await client.formatAllVolumes()
+        _ = try await client.pollSnapshot()
+        let snap = try await client.pollSnapshot()
+        #expect(snap.settings.name == "B810i")
+        #expect(snap.volumes.isEmpty)
+        #expect(snap.configuration.maxLUNSize == 0)
+        #expect(snap.capacity.totalProtected == 0)
+        #expect(snap.networkInterfaces.first?.mtu == 1500)
+        #expect(snap.options2.dualDiskRedundancy == false)
     }
 }

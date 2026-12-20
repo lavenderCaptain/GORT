@@ -2,16 +2,9 @@
 //  ESAPageBuilders.swift
 //  GortSimKit
 //
-//  Byte-exact builders for the vendor (0x3a) ESA mode pages, keyed by sub-page.
-//
-//  Grounding per page:
-//    * Field offsets — the codec's parse* (verified against DDService64d + live).
-//    * Page SIZES — the getMaximumModePageSize values the client requests
-//      (payloadSize in GortSession.pollSnapshot): the firmware serves pages at
-//      exactly these sizes, so the builders zero-fill to match:
-//        0x01→0x1c  0x02→0x48  0x08→0x13a  0x09→0x18  0x30→0x0d
-//        0x31→0x2a  0x32→0x148  0x33→0x14  0x34→0x1c  0x35→0x0c+n*0x6c
-//    * (LIVE) marks a retained live byte sequence.
+//  Byte-exact builders for the vendor (0x3a) ESA mode pages and 0xea sysop
+//  tables, grounded directly in B810i firmware 2.0.1 decompiles and live
+//  captures.
 //
 
 import Foundation
@@ -26,8 +19,26 @@ func ipv4Octets(_ s: String) -> [UInt8]? {
 
 extension CdbDispatcher {
 
+    /// BeyondRAID protected pool capacity (N-1 for single redundancy, N-2 for dual redundancy).
+    static func protectedPoolCapacity(_ s: SimDeviceState) -> (free: UInt64, used: UInt64, totalProt: UInt64, totalUnprot: UInt64) {
+        let populatedCaps = s.bays.filter(\.present).map(\.capacityBytes).sorted(by: >)
+        let redundancy = s.dualDiskRedundancy ? 2 : 1
+        let totalUnprot = populatedCaps.reduce(UInt64(0), +)
+        let totalProt: UInt64
+        if !s.diskPackFormatted || populatedCaps.count <= redundancy {
+            totalProt = 0
+        } else {
+            totalProt = populatedCaps.dropFirst(redundancy).reduce(UInt64(0), +)
+        }
+        let used = s.diskPackFormatted
+            ? s.volumes.reduce(UInt64(0)) { $0 + $1.usedCapacityBytes }
+            : 0
+        let free = totalProt > used ? totalProt - used : 0
+        return (free, used, totalProt, totalUnprot)
+    }
+
     /// Build a single vendor ESA mode page (0x7a | sub-page) for the given sub-page.
-    /// Returns nil for sub-pages the device does not serve (→ INVALID FIELD sense).
+    /// Returns nil for sub-pages the firmware rejects with 0x11 (→ INVALID FIELD sense).
     ///
     /// - Parameters:
     ///   - subPage: Vendor sub-page identifier from `CDB[3]`.
@@ -41,12 +52,9 @@ extension CdbDispatcher {
         case 0x04: return buildLUN(state)
         case 0x05: return buildSystemSettings(state)
         case 0x06: return buildProtocolVersion()
-        case 0x07: return buildLUN(state, subPage: 0x07) // live unit hangs here; client gates it
         case 0x08: return buildFirmware(state)
         case 0x09: return buildStatus(state)
-        case 0x0a: return Array(ESAModePageCodec.generateSetCHAP(secret: state.chapSecret, flag: state.chapEnabled ? 1 : 0))
-        case 0x0b: return buildSingleInitiator(state)
-        case 0x12, 0x14: return Array(ESAModePageCodec.generateISCSIAdmin(fieldA: state.iscsiAdminUser, fieldB: state.iscsiAdminPassword, subPage: subPage))
+        case 0x11: return buildDiskPackInfo(state)
         case 0x15: return buildLUNMapping(state, lun: lun)
         case 0x30: return buildOptions(state)
         case 0x31: return buildOptions2(state)
@@ -54,18 +62,22 @@ extension CdbDispatcher {
         case 0x33: return buildSystemInfo(state)
         case 0x34: return buildSystemPerformance()
         case 0x35: return buildSlotInfo2(state)
-        case 0x80: return buildEventLog(state)
+        case 0x38: return buildControllerInfo(state)
+        case 0x82: return [] // FW HAManager::modeSense no-op returns GOOD empty
+        // Phantom / write-only pages return 0x11 -> INVALID FIELD on FW 2.0.1:
+        // 0x07 (ESALUNInfo2), 0x0a (CHAP), 0x0b (SingleInitiator),
+        // 0x12/0x14 (Admin), 0x80 (legacy EventLog)
         default:   return nil
         }
     }
 
-    /// 0x15 ESALUNMappingInfo — returns `(lunID, uniqueID, name)` for the requested LUN.
-    /// Called by `ESABlockLUN::CommonConstruction` when binding a newly logged-in iSCSI block device.
+    /// 0x15 ESALUNMappingInfo (`HAManager::GetLunIdentity`) — 0x21 bytes:
+    /// `[4]=1, [5]=lunID, [6..7]=BE16(uniqueID), [8..0x20]=0` (firmware does NOT emit name here).
     static func buildLUNMapping(_ s: SimDeviceState, lun: UInt16) -> [UInt8]? {
         guard let vol = s.volumes.first(where: { UInt16($0.lunID) == lun }) ?? s.volumes.first else {
             return nil
         }
-        return Array(ESAModePageCodec.generateLUNMapping(lunID: vol.lunID, index: vol.uniqueID, name: vol.name))
+        return Array(ESAModePageCodec.generateLUNMapping(lunID: vol.lunID, index: vol.uniqueID, name: ""))
     }
 
     /// Standard 4-byte page header: [0]=0x7a, [1]=sub, [2..3]=BE16(total-4).
@@ -77,17 +89,15 @@ extension CdbDispatcher {
         return h
     }
 
-    // 0x01 ESAConfigurationInfo — served 0x1c.
-    // (PARSE @ ESAModePageCodec.parseConfigurationInfo) [4]=maxSlot [6]=maxLUN
-    //   [7..14]=be64 maxLUNSize [15]=reserved [16..19]=demo [20..23]=scale
-    //   [24..27]=readOnly.
+    // 0x01 ESAConfigurationInfo (`HAManager::GetConfigInfo`) — served 0x1c.
+    // [4]=maxSlot, [6]=(uchar)maxLUNCount (0x00 for 256), [7..14]=be64 maxLUNSize (0 if unformatted).
     static func buildConfig(_ s: SimDeviceState) -> [UInt8] {
         let total = 0x1c
         var p = pageHeader(subPage: 0x01, totalLength: total)
         p.append(UInt8(truncatingIfNeeded: s.maxSlotCount))  // [4]
         p.append(0x00)                                       // [5]
-        p.append(UInt8(truncatingIfNeeded: s.maxLUNCount))   // [6]
-        Wire.appendBE64(&p, s.maxLUNSize)                    // [7..14]
+        p.append(UInt8(truncatingIfNeeded: s.maxLUNCount))   // [6] (256 -> 0x00)
+        Wire.appendBE64(&p, s.diskPackFormatted ? s.maxLUNSize : 0) // [7..14]
         p.append(0x00)                                       // [15] reserved
         Wire.appendBE32(&p, 0)                               // demo [16..19]
         Wire.appendBE32(&p, 1)                               // scale [20..23]
@@ -95,36 +105,21 @@ extension CdbDispatcher {
         return p
     }
 
-    // 0x02 ESACapacityInfo — served 0x48.
-    // (PARSE) [4..11] freeProt [12..19] usedProt [20..27] totalProt [28..35] totalUnprot
-    //          [36..43] freePT [44..51] usedPT [52..59] totalPT.
+    // 0x02 ESACapacityInfo (`HAManager::GetCapacityInfo`) — served 0x48.
     static func buildCapacity(_ s: SimDeviceState) -> [UInt8] {
         let total = 0x48
         var p = pageHeader(subPage: 0x02, totalLength: total)
-        let provisioned = s.volumes.reduce(UInt64(0)) { $0 + $1.maxCapacityBytes }
-        let used = s.volumes.reduce(UInt64(0)) { $0 + $1.usedCapacityBytes }
-        let presentCap = s.bays.filter(\.present).reduce(UInt64(0)) { $0 + $1.capacityBytes }
-        let poolTotal = max(provisioned, presentCap)
-        let free: UInt64
-        if presentCap > provisioned {
-            free = poolTotal > used ? poolTotal - used : 0
-        } else {
-            let maxCap = UInt64(s.maxSlotCount) * (s.bays.first?.capacityBytes ?? 8_000_000_000_000)
-            free = maxCap > provisioned ? maxCap - provisioned : 0
-        }
-        for v in [free, used, poolTotal, free, free, used, poolTotal] {
+        let cap = protectedPoolCapacity(s)
+        for v in [cap.free, cap.used, cap.totalProt, cap.totalUnprot, cap.free, cap.used, cap.totalProt] {
             Wire.appendBE64(&p, v)
         }
-        // zero-fill to 0x48 (reserved tail)
         p.append(contentsOf: [UInt8](repeating: 0, count: total - p.count))
         return p
     }
 
-    // 0x03 ESASlotInfo — count @ [4], records 0x48 (fallback page if 0x35 fails).
-    // OEM stride is 0x48 (`ESASlotInfoStruct::calculateSize` in DDService64d):
-    // (PARSE) +2 slotID +3..10 physCap +0xb..0x12 mgdCap +0x13 status
-    //          +0x14..0x33 vendor +0x34..0x44 model (0x11 storage incl. NUL)
-    //          +0x45..0x47 padding.
+    // 0x03 ESASlotInfo (`HAManager::GetSlotInfo`) — count @ [4], records 0x48.
+    // +2 slotID, +3..10 physCap, +0xb..0x12 mgdCap, +0x13 status (0x87 when empty/missing),
+    // +0x14..0x33 vendor, +0x34..0x43 model, +0x44..0x45 LE16 errorCount, +0x46 tempC.
     static func buildSlotInfo(_ s: SimDeviceState) -> [UInt8] {
         let count = s.bays.count
         let recordLen = 0x48
@@ -142,38 +137,41 @@ extension CdbDispatcher {
                 rec.replaceSubrange(0x14..<(0x14 + vendor.utf8.count), with: Array(vendor.utf8))
                 let model = Array(bay.model.utf8.prefix(0x10))
                 rec.replaceSubrange(0x34..<(0x34 + model.count), with: model)
+                rec[0x44] = UInt8(bay.errorCount & 0xff)         // LE16 low
+                rec[0x45] = UInt8((bay.errorCount >> 8) & 0xff)  // LE16 high
+                rec[0x46] = UInt8(truncatingIfNeeded: bay.temperatureC)
             } else {
-                rec[0x13] = 0x07
+                rec[0x13] = 0x87 // 0x07 | 0x80 missing bit
             }
             p.append(contentsOf: rec)
         }
         return p
     }
 
-    // 0x04 ESALUNInfo v1 — 5-byte header + 0x13-byte records.
-    // (LIVE) declared slot count = maxLUNCount (0x0b), 8 physical records
-    // (provisioned volumes first, zero-filled after). The client clamps
-    // declared→present and drops all-zero records, so this parses to the real
-    // volume set.
-    static func buildLUN(_ s: SimDeviceState, subPage: UInt8 = 0x04) -> [UInt8] {
-        let slotRecords = max(s.volumes.count, 8) // pad to the live record count
+    // 0x04 ESALUNInfo v1 (`HAManager::GetLunInfo`) — fixed 0x9d bytes (5 + 8 * 0x13).
+    // Firmware exposes only slot 0 with array protected capacity and used=0 when formatted
+    // and provisioned; slots 1..<8 are zeroed.
+    static func buildLUN(_ s: SimDeviceState) -> [UInt8] {
+        let slotRecords = 8
         let recordLen = 0x13
-        let total = 5 + slotRecords * recordLen
-        var p = pageHeader(subPage: subPage, totalLength: total)
-        p.append(UInt8(truncatingIfNeeded: s.maxLUNCount)) // declared count
-        for i in 0..<slotRecords {
-            if i < s.volumes.count {
-                let v = s.volumes[i]
-                var rec = [UInt8](repeating: 0, count: recordLen)
-                rec[0] = 0x11
-                rec[1] = 0x00
-                rec[2] = v.lunID
-                Wire.putBE64(&rec, 3, v.maxCapacityBytes)
-                Wire.putBE64(&rec, 0x0b, v.usedCapacityBytes)
-                p.append(contentsOf: rec)
-            } else {
-                p.append(contentsOf: [UInt8](repeating: 0, count: recordLen))
-            }
+        let total = 5 + slotRecords * recordLen // 0x9d
+        var p = pageHeader(subPage: 0x04, totalLength: total)
+        let active = s.diskPackFormatted && !s.volumes.isEmpty
+        p.append(active ? 1 : 0)
+        if active {
+            let cap = protectedPoolCapacity(s)
+            var rec = [UInt8](repeating: 0, count: recordLen)
+            rec[0] = 0x00
+            rec[1] = 0x11
+            rec[2] = 0x00
+            Wire.putBE64(&rec, 3, cap.totalProt)
+            Wire.putBE64(&rec, 0x0b, 0)
+            p.append(contentsOf: rec)
+        } else {
+            p.append(contentsOf: [UInt8](repeating: 0, count: recordLen))
+        }
+        for _ in 1..<slotRecords {
+            p.append(contentsOf: [UInt8](repeating: 0, count: recordLen))
         }
         return p
     }
@@ -196,10 +194,6 @@ extension CdbDispatcher {
     }
 
     // 0x08 ESAFirmwareInfo — served 0x13a (live B810i fw 2.0.1 layout).
-    // (PARSE @ 0x10009f1a0) [4] major [5] minor [6..7] be16 build [8..9] 0000
-    // [10..0x29] release date (NUL-padded) [0x2a..0x39] arch [0x3a..] versionString
-    // [0xba..0xbd] be32 featureTable (MUST be non-zero for DDService64d!)
-    // [0xca..0xcd] be32 extraFeatures [0xce..0xd1] be32 build32.
     static func buildFirmware(_ s: SimDeviceState) -> [UInt8] {
         let total = 0x13a
         var p = pageHeader(subPage: 0x08, totalLength: total)
@@ -217,8 +211,6 @@ extension CdbDispatcher {
         let verBytes = Array(s.firmwareVersion.utf8.prefix(0x40))
         p.replaceSubrange(0x3a..<(0x3a + verBytes.count), with: verBytes)
 
-        // Live B810i fw 2.0.1 feature words — includes 0x800000 (getLUNsInfoEx2),
-        // 0x20000000 (getCapacityInfoPT), and 0x80000000 (extraFeatures).
         Wire.putBE32(&p, 0xba, 0xf8ef_fdff)
         Wire.putBE32(&p, 0xc2, 0x0000_0001)
         Wire.putBE32(&p, 0xca, 0x0000_098f)
@@ -227,15 +219,6 @@ extension CdbDispatcher {
     }
 
     // 0x09 ESAStatusInfo — served 0x18.
-    // (PARSE @ parseStatusInfo) [4..7] status [8..11] relayout [12..15] diskPack
-    //   [16..19] extra0 [20..23] extra1.
-    //
-    // Flag bit definitions (verified against SetStatusColor @ 0x100280ca8):
-    //   0x0000_0002 (bit 1)  = redCapacityExceeded
-    //   0x0000_0004 (bit 2)  = yellowCapacityExceeded
-    //   0x0000_0008 (bit 3)  = noDisks
-    //   0x0000_0010 (bit 4)  = badDisk (flashing red)
-    //   0x0000_0200 (bit 9)  = relayoutInProgress (flashing yellow/green)
     static func buildStatus(_ s: SimDeviceState) -> [UInt8] {
         let total = 0x18
         var p = pageHeader(subPage: 0x09, totalLength: total)
@@ -250,15 +233,12 @@ extension CdbDispatcher {
         if s.relayoutCount > 0 || populatedBays.contains(where: { $0.statusByte == 0x04 }) {
             flags |= 0x0000_0200 // relayoutInProgress
         }
-        let provisioned = s.volumes.reduce(UInt64(0)) { $0 + $1.maxCapacityBytes }
-        let used = s.volumes.reduce(UInt64(0)) { $0 + $1.usedCapacityBytes }
-        let totalCap = UInt64(s.maxSlotCount) * (populatedBays.first?.capacityBytes ?? 8_000_000_000_000)
-        let poolTotal = max(provisioned, totalCap)
-        if poolTotal > 0 {
-            let pct = Double(used) * 100.0 / Double(poolTotal)
-            if pct >= Double(s.redThresholdPercent) && s.redThresholdPercent > 30 {
+        let cap = protectedPoolCapacity(s)
+        if s.diskPackFormatted && cap.totalProt > 0 {
+            let pct = Double(cap.used) * 100.0 / Double(cap.totalProt)
+            if s.redThresholdPercent > 0 && pct >= Double(s.redThresholdPercent) {
                 flags |= 0x0000_0002 // redCapacityExceeded
-            } else if pct >= Double(s.yellowThresholdPercent) && s.yellowThresholdPercent > 30 {
+            } else if s.yellowThresholdPercent > 0 && pct >= Double(s.yellowThresholdPercent) {
                 flags |= 0x0000_0004 // yellowCapacityExceeded
             }
         }
@@ -270,25 +250,33 @@ extension CdbDispatcher {
         return p
     }
 
-    // 0x0b ESASetSingleInitiator — [4]=count, [5+2i]=lunID, [6+2i]=enforce (1=single, 0=multi)
-    static func buildSingleInitiator(_ s: SimDeviceState) -> [UInt8] {
-        let count = s.volumes.count
-        let total = max(0x10, 5 + count * 2)
-        var p = pageHeader(subPage: 0x0b, totalLength: total)
-        p.append(UInt8(truncatingIfNeeded: count))
-        for v in s.volumes {
-            p.append(v.lunID)
-            p.append(v.singleInitiator ? 0x01 : 0x00)
-        }
-        if p.count < total {
-            p.append(contentsOf: [UInt8](repeating: 0, count: total - p.count))
+    // 0x11 ESADiskPackInfo (`HAManager::GetDiskPackInfo`) — 0x1cd bytes (5 + 8 * 0x39).
+    static func buildDiskPackInfo(_ s: SimDeviceState) -> [UInt8] {
+        let count = 8
+        let stride = 0x39
+        let total = 5 + count * stride // 0x1cd
+        var p = pageHeader(subPage: 0x11, totalLength: total)
+        p.append(UInt8(count))
+        for i in 0..<count {
+            var rec = [UInt8](repeating: 0, count: stride)
+            let bay = i < s.bays.count ? s.bays[i] : BayState(present: false, statusByte: 0x07)
+            if bay.present {
+                rec[1] = 0x39
+                rec[2] = 0x00
+                let idBytes = Array("\(s.serial)-D\(i)".utf8.prefix(12))
+                rec.replaceSubrange(3..<(3 + idBytes.count), with: idBytes)
+                let msBytes = Array("\(bay.model) \(bay.serial)".utf8.prefix(0x20))
+                rec.replaceSubrange(0x0f..<(0x0f + msBytes.count), with: msBytes)
+                Wire.putBE64(&rec, 0x2f, bay.capacityBytes)
+            } else {
+                rec[2] = 0x80 | UInt8(i)
+            }
+            p.append(contentsOf: rec)
         }
         return p
     }
 
     // 0x30 ESAOptions — served 0x0d.
-    // (PARSE) [4] yellowWhole [5] redWhole [6] flags [7..10] scrubParam
-    //          [0xb] yellowHundredths [0xc] redHundredths.
     static func buildOptions(_ s: SimDeviceState) -> [UInt8] {
         let total = 0x0d
         var p = pageHeader(subPage: 0x30, totalLength: total)
@@ -302,42 +290,24 @@ extension CdbDispatcher {
         return p
     }
 
-    // 0x31 ESAOptions2 — served 0x200 (ESAOptions2::calculateModePageSize = 0x200).
-    // (PARSE @ 0x10009fb22) [4..11] be64 featureMask [0xc..0xd] be16 spinDownDelay
-    //          [0xe..0x11] port1 IP [0x12..0x15] mask [0x16..0x19] gw [0x1a..0x1b] be16 MTU
-    //          [0x1c..0x1f] port2 IP [0x20..0x23] mask [0x24..0x27] gw [0x28..0x29] be16 MTU.
+    // 0x31 ESAOptions2 (`HAManager::GetOptions2`) — served 0x200.
+    // Unformatted array returns 512 zeros. Formatted array sets feature flags + spindown
+    // and ALWAYS zeros [0x0e..0x29] (network lives in 0x32 only).
     static func buildOptions2(_ s: SimDeviceState) -> [UInt8] {
         let total = 0x200
+        let populated = s.bays.contains(where: \.present)
+        guard s.diskPackFormatted && (!s.volumes.isEmpty || populated) else {
+            return [UInt8](repeating: 0, count: total)
+        }
         var p = pageHeader(subPage: 0x31, totalLength: total)
-        let mask: UInt64 = s.dualDiskRedundancy ? 0x1 : 0  // FeatureStates bit 0
-        Wire.appendBE64(&p, mask)            // feature mask
-        Wire.appendBE16(&p, s.spinDownMinutes) // spin-down delay minutes
-        appendIPv4Triple(&p, ips: s.localIPs, mask: s.subnetMask, gw: s.gateway, mtu: s.mtu)
+        let mask: UInt64 = (s.dualDiskRedundancy ? 0x1 : 0) | (s.spinDownMinutes > 0 ? 0x2 : 0)
+        Wire.appendBE64(&p, mask)
+        Wire.appendBE16(&p, s.spinDownMinutes)
         p.append(contentsOf: [UInt8](repeating: 0, count: total - p.count))
         return p
     }
 
-    /// port{1,2} IP/mask/gw/MTU blocks for 0x31 (one 0x14 block per port, zero-padded).
-    private static func appendIPv4Triple(_ p: inout [UInt8], ips: [String], mask: String, gw: String, mtu: UInt16) {
-        for port in 0..<2 {
-            let ip = port < ips.count ? ips[port] : "0.0.0.0"
-            for value in [ip, mask, gw] {
-                if let o = ipv4Octets(value) {
-                    p.append(contentsOf: o)
-                } else {
-                    p.append(contentsOf: [0, 0, 0, 0])
-                }
-            }
-            Wire.appendBE16(&p, mtu)
-        }
-    }
-
     // 0x32 ESAModePageB1200NetworkInterfaces — served 0x148.
-    // (PARSE @ 0x10009ff6a + getInterfaces @ 0x1000a017a + getConfigForB1200 @ 0x1000873c8):
-    //   [4..7] be32 interface count
-    //   4 records at 0x08 + i*0x50:
-    //     +0x00 be32 flags (3 = up/active)   +0x04 be32 portIdx (1-based)
-    //     +0x08 IP   +0x0c mask   +0x10 gw   +0x14 DNS1   +0x18 DNS2   +0x1c be32 MTU   +0x20 label/MAC.
     static func buildNetworkInterfaces(_ s: SimDeviceState) -> [UInt8] {
         let total = 0x148
         var p = [UInt8](repeating: 0, count: total)
@@ -362,8 +332,7 @@ extension CdbDispatcher {
         return p
     }
 
-    // 0x33 ESASystemInfo — 20-byte live capture:
-    // (LIVE) 7a 33 | 00 10 | 14 00 01 00 | <be32 uptime> | <be32 ctr2> | 00 00 00 00
+    // 0x33 ESASystemInfo — 20-byte live capture.
     static func buildSystemInfo(_ s: SimDeviceState) -> [UInt8] {
         let total = 0x14
         var p = [UInt8](repeating: 0, count: total)
@@ -379,16 +348,11 @@ extension CdbDispatcher {
             uptime = s.uptimeBaseSeconds
         }
         Wire.putBE32(&p, 8, uptime)
-        Wire.putBE32(&p, 12, 35)    // temperature °C (OEM <Temperature> node, live value)
+        Wire.putBE32(&p, 12, 35)    // temperature °C
         return p
     }
 
-    // 0x34 ESASystemPerformance — byte-identical to the idle live capture on
-    // both fw 2.0.1 units: 7a 34 | 00 18 | 1c 00 02 00 | 16-byte blob (all zero
-    // except byte 20 = 0x23) | extended 0. Count bytes 02 00 read back as 512
-    // through the BE parser (matching DDService64d + live device). Named fields
-    // per OEM GetPerformance XML: iops/read/write/tierIops all read 0 at idle;
-    // byte 20 sits in the BE32 OEM never exports — kept to mirror the wire.
+    // 0x34 ESASystemPerformance — 0x1c live capture.
     static func buildSystemPerformance() -> [UInt8] {
         let total = 0x1c
         var p = [UInt8](repeating: 0, count: total)
@@ -396,15 +360,12 @@ extension CdbDispatcher {
         p[1] = 0x34
         Wire.putBE16(&p, 2, 0x18)
         p[4] = 0x1c
-        p[6] = 0x02                          // live wire bytes 02 00 (BE-read as 512)
-        p[20] = 0x23                         // idle-live blob byte (gauge B high word)
+        p[6] = 0x02
+        p[20] = 0x23
         return p
     }
 
     // 0x35 ESASlotInfo2 — 0x0c header, count @ [8], stride @ [9], records @ 0x0c.
-    // (PARSE) +0 slotID +1 status +2..3 be16 err +4..7 be32 diskState +8 kind
-    //          +9 temp +0xa life +0xb rpm +0xc..0x37 vendor/model +0x38..0x43 fw
-    //          +0x44..0x5b serial +0x5c..0x63 physCap +0x64..0x6b mgdCap.
     static func buildSlotInfo2(_ s: SimDeviceState) -> [UInt8] {
         let count = s.bays.count
         let stride = 0x6c
@@ -426,8 +387,6 @@ extension CdbDispatcher {
                 p[off + 8] = bay.isSSD ? 2 : 1          // 1 = hdd, 2 = ssd
                 p[off + 9] = UInt8(truncatingIfNeeded: bay.temperatureC)
                 p[off + 0x0a] = bay.lifeRemainingPercent
-                // OEM rpm code: drives report 36 (7200 RPM = code × 200, per
-                // DDUtils::GetDriveRotationalSpeed), SSDs report 1 (non-rotating).
                 p[off + 0x0b] = bay.effectiveRotationalSpeedCode
                 let vm = bay.model.hasPrefix("SIM") ? bay.model : "Seagate \(bay.model)"
                 p.replaceSubrange((off + 0x0c)..<(off + 0x0c + min(0x2c, vm.utf8.count)), with: Array(vm.utf8.prefix(0x2c)))
@@ -442,64 +401,51 @@ extension CdbDispatcher {
         return p
     }
 
-    // 0x80 ESAEventMessages — returns recorded device event entries.
-    static func buildEventLog(_ s: SimDeviceState) -> [UInt8] {
-        let entries = s.eventLog.enumerated().map { idx, e in
-            ESAEventLogEntry(index: idx, recordSizeMinusOne: 6, type: 0x01, eventID: e.eventID, state: e.state)
+    // 0x38 ESAControllerInfo (`HAManager::GetControllerInfo`) — 0x55 bytes.
+    static func buildControllerInfo(_ s: SimDeviceState) -> [UInt8] {
+        let total = 0x55
+        var p = [UInt8](repeating: 0, count: total)
+        p[0] = 0x7a
+        p[1] = 0x38
+        p[2] = 0x00
+        p[3] = 0x51
+        p[4] = 0x55
+        p[5] = 0x00
+        p[6] = 0x01
+        p[7] = 0x00
+        p[8] = 0x01
+        if !s.localIPs.isEmpty {
+            p[0x4d] = 0x00
+            p[0x4e] = 0x02 // GbE link
         }
-        return Array(ESAModePageCodec.generateEventLog(entries: entries))
+        return p
     }
 
-    // 0x83 sysop payload — getLUNsInfoEx2, including connected initiators when active.
-    // (LIVE) IQN = "iqn.2005-06.com.drobo:b810i.<serial lower>.id<lunID>"
-    //
-    // Note on header version byte [0]:
-    // `ESASCSISession::getLUNsInfoEx2` (@ 0x1000a4b7c) ONLY reads the trailing 4-byte
-    // initiator IP array and `singleInitiator` bit (rec[0x108] & 4) when version >= 2.
-    // Emitting version = 2 keeps DDService64d and GortKit 100% aligned whenever
-    // initiators are attached, and surfaces single-initiator state cleanly.
-    static func buildLUNInfoEx2(state: SimDeviceState, start: UInt8 = 0) -> [UInt8] {
-        // OEM pager semantics (`ESASCSISession::getLUNsInfoEx2` @ 0x1000a4b7c):
-        // CDB[4] is the start LUN id; each response carries the next slice of
-        // the LUN table (records at/after `start`, ~4 per batch on live
-        // firmware) with header[2] bit0 clear until the final slice. A start
-        // past the last LUN yields an empty final batch — exactly what real
-        // firmware returns, and what exposed the client's old CDB[9] bug.
+    // 0x83 sysop payload — `getLUNsInfoEx2` (CDB[4] = start LUN, CDB[9] = version selector).
+    // CDB[9] == 0 -> version 1 (`0xe0` IQN only per initiator), CDB[9] != 0 -> version 2 (`0xe0` IQN + 4B IP).
+    // IQN lives at `+0x05..<+0x86` (0x81B), UTF-16LE name lives at `+0x86..<+0x106`,
+    // `rec[0x107]` = min(4, initiators.count), `rec[0x108]` bit 2 (`0x04`) = `initiators.count > 4`, bit 1 (`0x02`) = formatted.
+    static func buildLUNInfoEx2(state: SimDeviceState, start: UInt8 = 0, versionSelector: UInt8 = 1) -> [UInt8] {
         let eligible = state.volumes.filter { $0.lunID >= start }
         let slice = Array(eligible.prefix(4))
         let isFinal: UInt8 = eligible.count <= slice.count ? 1 : 0
-        let hasInitiators = slice.contains { !(state.activeInitiators[$0.lunID] ?? []).isEmpty }
-        if !hasInitiators {
-            let records = slice.map { v in
-                (
-                    lunID: v.lunID,
-                    uniqueID: v.uniqueID,
-                    iqn: "iqn.2005-06.com.drobo:b810i.\(state.serial.lowercased()).id\(v.lunID)",
-                    name: v.name,
-                    maxBytes: v.maxCapacityBytes,
-                    usedBytes: v.usedCapacityBytes
-                )
-            }
-            return Array(ESAModePageCodec.generateLUNInfoEx2Batch(records: records, version: 1, moreFlag: isFinal))
-        }
-        // Version 2 header: [version=2, recordCount, moreFlag (bit0 = final batch)]
-        var out: [UInt8] = [2, UInt8(clamping: slice.count), isFinal]
+        let version: UInt8 = versionSelector == 0 ? 1 : 2
+        var out: [UInt8] = [version, UInt8(clamping: slice.count), isFinal]
         for v in slice {
             var rec = [UInt8](repeating: 0, count: 0x11d)
             rec[0] = v.lunID
             Wire.putBE16(&rec, 3, v.uniqueID)
             let iqn = "iqn.2005-06.com.drobo:b810i.\(state.serial.lowercased()).id\(v.lunID)"
-            let iqnBytes = Array(iqn.utf8.prefix(0x2f))
+            let iqnBytes = Array(iqn.utf8.prefix(0x80))
             rec.replaceSubrange(5..<(5 + iqnBytes.count), with: iqnBytes)
-            for (j, unit) in v.name.utf16.prefix(0x68).enumerated() {
-                rec[0x35 + j * 2] = UInt8(unit & 0xFF)
-                rec[0x36 + j * 2] = UInt8(unit >> 8)
+            for (j, unit) in v.name.utf16.prefix(0x40).enumerated() {
+                rec[0x86 + j * 2] = UInt8(unit & 0xFF)
+                rec[0x87 + j * 2] = UInt8(unit >> 8)
             }
-            let inits = Array((state.activeInitiators[v.lunID] ?? []).prefix(4))
+            let allInits = state.activeInitiators[v.lunID] ?? []
+            let inits = Array(allInits.prefix(4))
             rec[0x107] = UInt8(inits.count)
-            rec[0x108] = v.singleInitiator ? 0x04 : 0x00
-            // +0x109 = provisioned max, +0x111 = used (live fw 2.0.1 leaves the
-            // used field all-ones; the sim tracks real used bytes, so emit them).
+            rec[0x108] = (allInits.count > 4 ? 0x04 : 0x00) | (state.diskPackFormatted ? 0x02 : 0x00)
             Wire.putBE64(&rec, 0x109, v.maxCapacityBytes)
             Wire.putBE64(&rec, 0x111, v.usedCapacityBytes)
             rec[0x11c] = 0x40
@@ -510,10 +456,42 @@ extension CdbDispatcher {
                 blk.replaceSubrange(0..<b.count, with: b)
                 out.append(contentsOf: blk)
             }
-            for ini in inits {
-                let oct = ipv4Octets(ini.ip) ?? [127, 0, 0, 1]
-                out.append(contentsOf: oct)
+            if version >= 2 {
+                for ini in inits {
+                    let oct = ipv4Octets(ini.ip) ?? [127, 0, 0, 1]
+                    out.append(contentsOf: oct)
+                }
             }
+        }
+        return out
+    }
+
+    // 0x84 sysop payload — `getLunInitiatorExtra` (CDB[4] = lunID).
+    // Returns `[1, 0, 0, 0, 8, 0, 0, 0]` when `inits.count <= 4`, otherwise
+    // `[1, 0, 0, extraCount, LE32(8 + extraCount * 0xe4)]` + `extraCount` x 0xe0 IQNs + `extraCount` x 4B IPs.
+    static func buildLUNInitiatorExtra(state: SimDeviceState, lunID: UInt8) -> [UInt8] {
+        let allInits = state.activeInitiators[lunID] ?? []
+        guard allInits.count > 4 else {
+            return [1, 0, 0, 0, 8, 0, 0, 0]
+        }
+        let extra = Array(allInits.dropFirst(4).prefix(8))
+        let totalSize = UInt32(8 + extra.count * 0xe4)
+        var out: [UInt8] = [
+            0x01, 0x00, 0x00, UInt8(extra.count),
+            UInt8(totalSize & 0xff),
+            UInt8((totalSize >> 8) & 0xff),
+            UInt8((totalSize >> 16) & 0xff),
+            UInt8((totalSize >> 24) & 0xff)
+        ]
+        for ini in extra {
+            var blk = [UInt8](repeating: 0, count: 0xe0)
+            let b = Array(ini.iqn.utf8.prefix(0xdf))
+            blk.replaceSubrange(0..<b.count, with: b)
+            out.append(contentsOf: blk)
+        }
+        for ini in extra {
+            let oct = ipv4Octets(ini.ip) ?? [127, 0, 0, 1]
+            out.append(contentsOf: oct)
         }
         return out
     }

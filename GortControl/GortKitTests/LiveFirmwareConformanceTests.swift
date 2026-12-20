@@ -13,8 +13,8 @@
 //  * Observed live values: LUN 0 provisioned at 71.6 TB (decimal,
 //    GortFormat.exactTerabytes divides by 1e12), ~30 TB used; the remaining
 //    7 slots are zero-filled.
-//  * This firmware generation hangs forever on sub-pages 0x07 and 0x0b; the
-//    write path must target 0x04.
+//  * This firmware generation rejects sub-pages 0x07 and 0x0b; live volume
+//    creation/deletion uses 0xea sysops 0x12 / 0x13 (0x55 0x04 is rejected).
 //
 //  Note: the exact byte-for-byte capture was only observed in the live session
 //  (no hexdump was retained on disk). These pages reconstruct that capture
@@ -189,8 +189,8 @@ struct LiveFirmwareConformanceTests {
 
     @Test("v1 LUN write path: CDB targets sub-page 0x04 and the page round-trips through the parser")
     func v1LUNWritePageShape() throws {
-        // The CDB GortClient.addVolume/deleteVolume emit for this firmware generation
-        // (1-record page: 5 + 0x13 = 0x18 bytes):
+        // Legacy v1 0x04 codec verification (live B810i FW 2.0.1 uses 0xea 0x12/0x13
+        // for add/delete and rejects 0x55 0x04 with 0x05/0x24):
         let cdb = ESACDB.modeSelect10(subPage: 0x04, payloadLength: 0x18)
         #expect(hex(Data(cdb)) == "55013a04000000001800")
 
