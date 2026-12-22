@@ -628,6 +628,13 @@ struct Firmware201ConformanceTests {
         #expect(parsed.first(where: { $0.lunID == 2 })?.name == "")
         #expect(parsed.first(where: { $0.lunID == 3 })?.partitionFormat == .unformatted)
         #expect(parsed.first(where: { $0.lunID == 3 })?.name == "")
+        // Raw 0xea 0x12 starts in Multi-Host (singleInitiator == false) on FW 2.0.1 until 0x55 0x0b sets it
+        #expect(parsed.first(where: { $0.lunID == 3 })?.singleInitiator == false)
+
+        let siPage = ESAModePageCodec.generateSetSingleInitiator(lunID: 3, enforce: true)
+        try t.dataOut(cdb: ESACDB.modeSelect10(subPage: 0x0b, payloadLength: UInt16(siPage.count)), payload: siPage)
+        let afterSI = try ESAModePageCodec.parseLUNInfoEx2([try t.sysopDataIn(opcode: ESASysOp.getLUNsInfoEx2.rawValue, length: ESAModePageCodec.lunInfoEx2BatchBytes)])
+        #expect(afterSI.first(where: { $0.lunID == 3 })?.singleInitiator == true)
 
         // 2. 0xea 0x10 op=1 transitions LUN 3 to .fat32 (0x00)
         var fmt3 = [UInt8](repeating: 0, count: 0x220)

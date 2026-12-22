@@ -498,6 +498,7 @@ public struct SimDeviceState: Equatable, Sendable, Codable {
         maxCapacityBytes: UInt64,
         uniqueID: UInt16? = nil,
         usedCapacityBytes: UInt64 = 0,
+        singleInitiator: Bool = true,
         partitionFormat: UInt32 = ESALUNFormat.ntfs.rawFirmwareCode
     ) -> Bool {
         if let idx = volumes.firstIndex(where: { $0.lunID == lunID }) {
@@ -514,6 +515,7 @@ public struct SimDeviceState: Equatable, Sendable, Codable {
             name: name,
             maxCapacityBytes: maxCapacityBytes,
             usedCapacityBytes: usedCapacityBytes,
+            singleInitiator: singleInitiator,
             partitionFormat: partitionFormat
         ))
         volumes.sort { $0.lunID < $1.lunID }

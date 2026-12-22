@@ -1373,18 +1373,21 @@ public actor GortClient {
     }
 
     /// Adds a new thin-provisioned iSCSI volume (LUN) of the given `maxCapacityBytes`
-    /// using the exact B810i FW 2.0.1 creation pipeline:
+    /// using the B810i FW 2.0.1 creation pipeline:
     ///   1. `0xea 0x20` (`getNextUniqueLUNID`) to allocate a monotonic unique ID.
     ///   2. `0xea 0x12` (`createLUN`) with `[be64 maxCapacityBytes, 0, 0, be16 uniqueID]`,
-    ///      which creates an unformatted LUN (`mPartitionFormat = 0x01`).
+    ///      which creates an unformatted LUN (`mPartitionFormat = 0x01`, initially Multi-Host).
     ///   3. `0xea 0x83` (`getLUNsInfoEx2`) to discover the firmware-assigned LUN id.
-    ///   4. When `format == .fat32`, runs `0xea 0x10` (`partitionFormatESA` op=1, subOp=0)
+    ///   4. `0x55 0x0b` (`setSingleInitiator`) so new volumes default to Single Initiator (`enforce = true`)
+    ///      rather than firmware's initial Multi-Host state.
+    ///   5. When `format == .fat32`, runs `0xea 0x10` (`partitionFormatESA` op=1, subOp=0)
     ///      and optional UTF-16LE `0x55 0x0d` (`setLUNName`).
     @discardableResult
     public func addVolume(
         name: String = "",
         maxCapacityBytes: UInt64,
-        format: ESACreationFormat = .unformatted
+        format: ESACreationFormat = .unformatted,
+        singleInitiator: Bool = true
     ) async throws -> UInt8 {
         let uniqueID = try await nextUniqueLUNID()
 
@@ -1412,6 +1415,8 @@ public actor GortClient {
             throw ESAError.networkError("Created LUN (uniqueID=\(uniqueID)) did not appear in 0x83 enumeration")
         }
         let assignedLUN = created.lunID
+
+        try await setSingleInitiator(lunID: assignedLUN, enforce: singleInitiator)
 
         if format == .fat32 {
             let cleanName = name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -2239,7 +2244,7 @@ public actor SimulatedB810iTransport: GortTransport {
                     name: "",
                     maxBytes: maxCap,
                     usedBytes: 0,
-                    singleInitiator: true,
+                    singleInitiator: false,
                     partitionFormat: ESALUNFormat.unformatted.rawFirmwareCode
                 ))
                 volumes.sort { $0.lunID < $1.lunID }

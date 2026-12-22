@@ -569,7 +569,7 @@ struct GortKitConformanceTests {
         #expect(secondEmpty.volumes.isEmpty, "repeated empty polls should be accepted")
     }
 
-    @Test("addVolume(.fat32) executes 0xea 0x20 -> 0xea 0x12 -> 0xea 0x83 -> 0xea 0x10 -> 0x55 0x0d")
+    @Test("addVolume(.fat32) executes 0xea 0x20 -> 0xea 0x12 -> 0xea 0x83 -> 0x55 0x0b -> 0xea 0x10 -> 0x55 0x0d")
     func addVolumeWirePipeline() async throws {
         actor WireSpyTransport: GortTransport {
             let backing = SimulatedB810iTransport(scenario: .healthy, readOnlyLocked: false)
@@ -602,6 +602,7 @@ struct GortKitConformanceTests {
             "IN:ea:20",
             "OUT:ea:12",
             "IN:ea:83",
+            "OUT:55:0b",
             "OUT:ea:10",
             "OUT:55:0d",
         ])
@@ -612,8 +613,9 @@ struct GortKitConformanceTests {
         #expect(created?.name == "Scratch")
         #expect(created?.partitionFormat == .fat32)
         #expect(created?.maxCapacityBytes == 4_000_000_000_000)
+        #expect(created?.singleInitiator == true)
 
-        // Default (.unformatted) executes ONLY 0xea 0x20 -> 0xea 0x12 -> 0xea 0x83 (no 0xea 0x10 / 0x55 0x0d)
+        // Default (.unformatted) executes 0xea 0x20 -> 0xea 0x12 -> 0xea 0x83 -> 0x55 0x0b (no 0xea 0x10 / 0x55 0x0d)
         let spyUnfmt = WireSpyTransport()
         let clientUnfmt = GortClient(transport: spyUnfmt)
         let lunUnfmt = try await clientUnfmt.addVolume(maxCapacityBytes: 4_000_000_000_000)
@@ -622,11 +624,21 @@ struct GortKitConformanceTests {
             "IN:ea:20",
             "OUT:ea:12",
             "IN:ea:83",
+            "OUT:55:0b",
         ])
         let snapUnfmt = try await clientUnfmt.pollSnapshot()
         let createdUnfmt = snapUnfmt.volumes.first { $0.lunID == 2 }
         #expect(createdUnfmt?.name == "")
         #expect(createdUnfmt?.partitionFormat == .unformatted)
+        #expect(createdUnfmt?.singleInitiator == true)
+
+        // Explicit multi-host opt-in sets singleInitiator = false via 0x55 0x0b
+        let spyMulti = WireSpyTransport()
+        let clientMulti = GortClient(transport: spyMulti)
+        let lunMulti = try await clientMulti.addVolume(maxCapacityBytes: 4_000_000_000_000, singleInitiator: false)
+        #expect(lunMulti == 2)
+        let snapMulti = try await clientMulti.pollSnapshot()
+        #expect(snapMulti.volumes.first { $0.lunID == 2 }?.singleInitiator == false)
     }
 
     @Test("deleteVolume sends 0xea 0x13 with [be16(uniqueID), lunID, 0]")

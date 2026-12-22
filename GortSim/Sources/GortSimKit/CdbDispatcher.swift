@@ -754,11 +754,14 @@ public enum CdbDispatcher {
             guard let chosenLUN = (0..<256).map({ UInt8($0) }).first(where: { !usedIDs.contains($0) }) else {
                 return CdbResult(data: [], sense: senseInvalidCDBField())
             }
+            // Match live FW 2.0.1: raw 0xea 0x12 creates LUNs in Multi-Host mode (`singleInitiator = false`)
+            // until the host explicitly enables Single Initiator via `0x55 0x0b`.
             _ = state.addVolume(
                 lunID: chosenLUN,
                 name: "",
                 maxCapacityBytes: maxCap,
                 uniqueID: uniqueID > 0 ? uniqueID : nil,
+                singleInitiator: false,
                 partitionFormat: ESALUNFormat.unformatted.rawFirmwareCode
             )
             return CdbResult(data: [], sense: [])

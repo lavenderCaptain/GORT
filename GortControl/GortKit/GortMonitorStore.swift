@@ -1397,7 +1397,8 @@ public final class GortMonitorStore {
     public func addVolume(
         name: String = "",
         maxCapacityBytes: UInt64,
-        format: ESACreationFormat = .unformatted
+        format: ESACreationFormat = .unformatted,
+        singleInitiator: Bool = true
     ) async -> Bool {
         guard let client else { return false }
         lastError = nil
@@ -1409,7 +1410,12 @@ public final class GortMonitorStore {
             return false
         }
         do {
-            let assignedLUN = try await client.addVolume(name: name, maxCapacityBytes: maxCapacityBytes, format: format)
+            let assignedLUN = try await client.addVolume(
+                name: name,
+                maxCapacityBytes: maxCapacityBytes,
+                format: format,
+                singleInitiator: singleInitiator
+            )
             let label = name.trimmingCharacters(in: .whitespacesAndNewlines)
             let desc = format == .unformatted
                 ? "Added unformatted volume (LUN \(assignedLUN), \(GortFormat.bytes(maxCapacityBytes)))"

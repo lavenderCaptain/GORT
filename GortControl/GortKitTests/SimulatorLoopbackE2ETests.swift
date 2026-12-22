@@ -577,10 +577,11 @@ struct SimulatorLoopbackE2ETests {
         var snap = try await client.pollSnapshot()
         #expect(snap.volumes.map(\.lunID) == [0, 1, 2])
         #expect(snap.volumes.first(where: { $0.lunID == 2 })?.partitionFormat == .fat32)
+        #expect(snap.volumes.first(where: { $0.lunID == 2 })?.singleInitiator == true)
         #expect(snap.volumes[0].usedCapacityBytes == 9_200_000_000_000) // untouched by LUN 2 format
 
         // Also verify default addVolume() creates an Unformatted (0x01) LUN 3 with blank name
-        // and that renameVolume on Unformatted still exposes name == "" in 0xea 0x83.
+        // and defaults to singleInitiator == true; renameVolume on Unformatted still exposes name == "" in 0xea 0x83.
         let lun3 = try await client.addVolume(maxCapacityBytes: 1_000_000_000_000)
         #expect(lun3 == 3)
         try await client.renameVolume(lun3, to: "IgnoredName", format: .unformatted)
@@ -588,6 +589,7 @@ struct SimulatorLoopbackE2ETests {
         let unfmtVol = snap.volumes.first(where: { $0.lunID == 3 })
         #expect(unfmtVol?.partitionFormat == .unformatted)
         #expect(unfmtVol?.name == "")
+        #expect(unfmtVol?.singleInitiator == true)
         try await client.deleteVolume(lun3, uniqueID: unfmtVol?.uniqueID ?? 0)
 
         // Verify UTF-16BE non-ASCII rename on LUN 0 (HFS+) preserves special characters
@@ -751,9 +753,9 @@ struct SimulatorLoopbackE2ETests {
         #expect(store.snapshot?.networkInterfaces[1].ipAddress == "10.44.2.10")
 
         #expect(await store.addVolume(name: "StoreVol", maxCapacityBytes: 3_000_000_000_000, format: .fat32))
-        #expect(store.snapshot?.volumes.contains(where: { $0.lunID == 2 && $0.name == "StoreVol" && $0.partitionFormat == .fat32 }) == true)
+        #expect(store.snapshot?.volumes.contains(where: { $0.lunID == 2 && $0.name == "StoreVol" && $0.partitionFormat == .fat32 && $0.singleInitiator }) == true)
         #expect(await store.addVolume(maxCapacityBytes: 1_000_000_000_000))
-        #expect(store.snapshot?.volumes.contains(where: { $0.lunID == 3 && $0.name == "" && $0.partitionFormat == .unformatted }) == true)
+        #expect(store.snapshot?.volumes.contains(where: { $0.lunID == 3 && $0.name == "" && $0.partitionFormat == .unformatted && $0.singleInitiator }) == true)
         #expect(await store.deleteVolume(lunID: 3))
         #expect(await store.setSingleInitiator(lunID: 0, enforce: false))
         #expect(store.snapshot?.volumes.first(where: { $0.lunID == 0 })?.singleInitiator == false)
