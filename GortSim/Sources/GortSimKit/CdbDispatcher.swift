@@ -538,7 +538,11 @@ public enum CdbDispatcher {
                 return CdbResult(data: [], sense: senseInvalidCDBField())
             }
             let lunID = slice[5]
-            let name = decodeLUNName(Array(slice[6..<min(slice.count, 0x87)]))
+            guard let vIdx = state.volumes.firstIndex(where: { $0.lunID == lunID }) else {
+                return CdbResult(data: [], sense: senseInvalidCDBField())
+            }
+            let fmt = ESALUNFormat(rawFirmwareCode: state.volumes[vIdx].partitionFormat)
+            let name = decodeLUNName(Array(slice[6..<min(slice.count, 0x87)]), bigEndian: fmt.usesUTF16BEName)
             guard !name.isEmpty, state.renameVolume(lunID: lunID, name: name) else {
                 return CdbResult(data: [], sense: senseInvalidCDBField())
             }
@@ -752,9 +756,10 @@ public enum CdbDispatcher {
             }
             _ = state.addVolume(
                 lunID: chosenLUN,
-                name: "Volume\(chosenLUN)",
+                name: "",
                 maxCapacityBytes: maxCap,
-                uniqueID: uniqueID > 0 ? uniqueID : nil
+                uniqueID: uniqueID > 0 ? uniqueID : nil,
+                partitionFormat: ESALUNFormat.unformatted.rawFirmwareCode
             )
             return CdbResult(data: [], sense: [])
 
@@ -792,6 +797,7 @@ public enum CdbDispatcher {
             if op == 1 && subOp == 0 {
                 diskStore?.wipe(lun: lunID)
                 state.volumes[idx].usedCapacityBytes = 0
+                state.volumes[idx].partitionFormat = ESALUNFormat.fat32.rawFirmwareCode
                 if !label.isEmpty {
                     state.volumes[idx].name = label
                 }
@@ -905,43 +911,20 @@ public enum CdbDispatcher {
 
     // MARK: - Helpers
 
-    private static func decodeLUNName(_ raw: [UInt8]) -> String {
-        guard !raw.isEmpty else { return "" }
-        if raw.count >= 4 && raw[0] != 0 && raw[1] == 0 && raw[2] == 0 && raw[3] == 0 {
-            var scalars: [UnicodeScalar] = []
-            var off = 0
-            while off + 3 < raw.count {
-                let code = UInt32(raw[off]) | (UInt32(raw[off + 1]) << 8)
-                    | (UInt32(raw[off + 2]) << 16) | (UInt32(raw[off + 3]) << 24)
-                if code == 0 { break }
-                if let sc = UnicodeScalar(code) { scalars.append(sc) }
-                off += 4
-            }
-            return String(String.UnicodeScalarView(scalars))
+    private static func decodeLUNName(_ raw: [UInt8], bigEndian: Bool) -> String {
+        guard raw.count >= 2 else { return "" }
+        var units: [UInt16] = []
+        var off = 0
+        while off + 1 < raw.count {
+            let u = bigEndian
+                ? ((UInt16(raw[off]) << 8) | UInt16(raw[off + 1]))
+                : (UInt16(raw[off]) | (UInt16(raw[off + 1]) << 8))
+            if u == 0 { break }
+            units.append(u)
+            off += 2
         }
-        if raw.count >= 2 && raw[0] == 0 && raw[1] != 0 {
-            var units: [UInt16] = []
-            var off = 0
-            while off + 1 < raw.count {
-                let u = (UInt16(raw[off]) << 8) | UInt16(raw[off + 1])
-                if u == 0 { break }
-                units.append(u)
-                off += 2
-            }
-            return String(decoding: units, as: UTF16.self)
-        }
-        if raw.count >= 2 && raw[0] != 0 && raw[1] == 0 {
-            var units: [UInt16] = []
-            var off = 0
-            while off + 1 < raw.count {
-                let u = UInt16(raw[off]) | (UInt16(raw[off + 1]) << 8)
-                if u == 0 { break }
-                units.append(u)
-                off += 2
-            }
-            return String(decoding: units, as: UTF16.self)
-        }
-        return raw.withUnsafeBufferPointer { Wire.cString($0, 0, maxLength: raw.count) }
+        return String(decoding: units, as: UTF16.self)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     private static func describeEvent(type: UInt8, state: UInt8, id: UInt32) -> String {

@@ -236,6 +236,7 @@ struct LUNInfoEx2ConformanceTests {
         #expect(vols.map(\.maxCapacityBytes) == [4_398_046_511_104, 17_592_186_044_416, 2_199_023_185_920, 17_592_186_044_416])
         #expect(vols.allSatisfy { $0.usedCapacityBytes == 0 })
         #expect(vols.allSatisfy { !$0.chapEnabled && $0.singleInitiator })
+        #expect(vols.map(\.partitionFormat) == [.unrecognized, .hfsPlus, .ntfs, .hfsPlus])
     }
 
     // MARK: Batch 3 — records with trailing connected-initiator blocks
@@ -246,6 +247,7 @@ struct LUNInfoEx2ConformanceTests {
         #expect(vols.count == 3)                        // LUNs 5, 7, 8
         #expect(vols[0].name == "Drobo Cold Storage")    // re-served at the batch boundary
         #expect(vols.map(\.maxCapacityBytes) == [17_592_186_044_416, 2_199_023_185_920, 8_796_093_022_208])
+        #expect(vols.map(\.partitionFormat) == [.hfsPlus, .ntfs, .unrecognized])
         #expect(vols[2].lunID == 8)
         #expect(vols[2].connectedInitiators ==
                 ["iqn.1995-12.com.attotech:xtendsan:ser.C02ZPYWPMD6N @ 192.168.2.112"])
@@ -260,6 +262,7 @@ struct LUNInfoEx2ConformanceTests {
         #expect(vols.count == 1)
         #expect(vols[0].lunID == 10)
         #expect(vols[0].uniqueID == 1021)
+        #expect(vols[0].partitionFormat == .unrecognized)
         #expect(vols[0].maxCapacityBytes == 8_796_093_022_208)
         #expect(vols[0].usedCapacityBytes == 0)
         #expect(vols[0].iSCSITargetName == "iqn.2005-06.com.drobo:b810i.dra184801c00172.id10")
@@ -341,5 +344,79 @@ struct LUNInfoEx2ConformanceTests {
         #expect(vols[0].chapEnabled == true && vols[0].singleInitiator == true)
         #expect(vols[1].chapEnabled == false && vols[1].singleInitiator == false)
         #expect(vols[2].chapEnabled == true && vols[2].singleInitiator == false)
+    }
+
+    @Test("0x83 mPartitionFormat: all 8 firmware codes, +0x86 zeroing for non-named types, UTF-16BE HFS+ vs UTF-16LE")
+    func partitionFormatCodesAndEncoding() throws {
+        let codes: [(ESALUNFormat, UInt32, String, Bool, Bool)] = [
+            (.fat32, 0x00, "FAT32", true, false),
+            (.unformatted, 0x01, "Unformatted", false, false),
+            (.ntfs, 0x02, "NTFS", true, false),
+            (.hfsPlus, 0x04, "HFS+", true, true),
+            (.ext2, 0x08, "Ext2", true, false),
+            (.multiVolume, 0x10, "Multi-Volume", false, false),
+            (.unrecognized, 0x40, "Unrecognized", false, false),
+            (.coreStorage, 0x0300_0000, "CoreStorage", false, false)
+        ]
+        for (expectedFmt, rawCode, label, exposesName, usesBE) in codes {
+            let decoded = ESALUNFormat(rawFirmwareCode: rawCode)
+            #expect(decoded == expectedFmt)
+            #expect(decoded.rawFirmwareCode == rawCode)
+            #expect(decoded.displayName == label)
+            #expect(decoded.exposesVolumeName == exposesName)
+            #expect(decoded.usesUTF16BEName == usesBE)
+        }
+
+        let recs: [(lunID: UInt8, uniqueID: UInt16, iqn: String, name: String, maxBytes: UInt64?, usedBytes: UInt64?, chapEnabled: Bool, singleInitiator: Bool, partitionFormat: UInt32)] = [
+            (0, 1001, "iqn.2026-11.com.gortcontrol:b810i.sim.lun0", "Photos — 日本©", 2_000_000_000_000, nil, false, true, ESALUNFormat.hfsPlus.rawFirmwareCode),
+            (1, 1002, "iqn.2026-11.com.gortcontrol:b810i.sim.lun1", "FAT32 — ©", 2_000_000_000_000, nil, false, true, ESALUNFormat.fat32.rawFirmwareCode),
+            (2, 1003, "iqn.2026-11.com.gortcontrol:b810i.sim.lun2", "ShouldBlank", 2_000_000_000_000, nil, false, true, ESALUNFormat.unformatted.rawFirmwareCode),
+            (3, 1004, "iqn.2026-11.com.gortcontrol:b810i.sim.lun3", "ShouldBlank", 2_000_000_000_000, nil, false, true, ESALUNFormat.multiVolume.rawFirmwareCode)
+        ]
+        let batch1 = ESAModePageCodec.generateLUNInfoEx2Batch(records: recs)
+        let bytes1 = Array(batch1)
+        // Record 0 (HFS+) uses UTF-16BE: 'P' = 0x00, 0x50
+        #expect(bytes1[3 + 0x86] == 0x00 && bytes1[3 + 0x87] == 0x50)
+        // Record 1 (FAT32) uses UTF-16LE: 'F' = 0x46, 0x00
+        #expect(bytes1[3 + 0x11d + 0x86] == 0x46 && bytes1[3 + 0x11d + 0x87] == 0x00)
+        // Records 2 & 3 (!exposesVolumeName) zero out +0x86..<+0x106
+        #expect(bytes1[(3 + 2 * 0x11d + 0x86)..<(3 + 2 * 0x11d + 0x106)].allSatisfy { $0 == 0 })
+        #expect(bytes1[(3 + 3 * 0x11d + 0x86)..<(3 + 3 * 0x11d + 0x106)].allSatisfy { $0 == 0 })
+
+        let parsed1 = try ESAModePageCodec.parseLUNInfoEx2([batch1])
+        #expect(parsed1[0].name == "Photos — 日本©")
+        #expect(parsed1[0].partitionFormat == .hfsPlus)
+        #expect(parsed1[1].name == "FAT32 — ©")
+        #expect(parsed1[1].partitionFormat == .fat32)
+        #expect(parsed1[2].name == "" && parsed1[2].partitionFormat == .unformatted)
+        #expect(parsed1[3].name == "" && parsed1[3].partitionFormat == .multiVolume)
+
+        let recs2: [(lunID: UInt8, uniqueID: UInt16, iqn: String, name: String, maxBytes: UInt64?, usedBytes: UInt64?, chapEnabled: Bool, singleInitiator: Bool, partitionFormat: UInt32)] = [
+            (4, 1005, "iqn.2026-11.com.gortcontrol:b810i.sim.lun4", "ShouldBlank", 2_000_000_000_000, nil, false, true, ESALUNFormat.unrecognized.rawFirmwareCode),
+            (5, 1006, "iqn.2026-11.com.gortcontrol:b810i.sim.lun5", "ShouldBlank", 2_000_000_000_000, nil, false, true, ESALUNFormat.coreStorage.rawFirmwareCode),
+            (6, 1007, "iqn.2026-11.com.gortcontrol:b810i.sim.lun6", "LinuxData", 2_000_000_000_000, nil, false, true, ESALUNFormat.ext2.rawFirmwareCode),
+            (7, 1008, "iqn.2026-11.com.gortcontrol:b810i.sim.lun7", "WinData — ©", 2_000_000_000_000, nil, false, true, ESALUNFormat.ntfs.rawFirmwareCode)
+        ]
+        let parsed2 = try ESAModePageCodec.parseLUNInfoEx2([ESAModePageCodec.generateLUNInfoEx2Batch(records: recs2)])
+        #expect(parsed2[0].name == "" && parsed2[0].partitionFormat == .unrecognized)
+        #expect(parsed2[1].name == "" && parsed2[1].partitionFormat == .coreStorage)
+        #expect(parsed2[2].name == "LinuxData" && parsed2[2].partitionFormat == .ext2)
+        #expect(parsed2[3].name == "WinData — ©" && parsed2[3].partitionFormat == .ntfs)
+    }
+
+    @Test("0x55 0x0d generateSetLUNName encodes UTF-16BE for HFS+ and UTF-16LE for FAT32/NTFS/Ext2")
+    func setLUNNameByteOrder() {
+        let bePage = Array(ESAModePageCodec.generateSetLUNName(lunID: 3, name: "Ab—", format: .hfsPlus))
+        #expect(bePage.count == 0x87)
+        #expect(bePage[5] == 3)
+        // 'A' (0x0041), 'b' (0x0062), '—' (0x2014) in big-endian
+        #expect(bePage[6..<12].elementsEqual([0x00, 0x41, 0x00, 0x62, 0x20, 0x14]))
+
+        for fmt: ESALUNFormat in [.fat32, .ntfs, .ext2] {
+            let lePage = Array(ESAModePageCodec.generateSetLUNName(lunID: 4, name: "Ab—", format: fmt))
+            #expect(lePage.count == 0x87)
+            #expect(lePage[5] == 4)
+            #expect(lePage[6..<12].elementsEqual([0x41, 0x00, 0x62, 0x00, 0x14, 0x20]))
+        }
     }
 }

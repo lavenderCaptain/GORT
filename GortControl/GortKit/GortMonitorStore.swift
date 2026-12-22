@@ -1394,7 +1394,11 @@ public final class GortMonitorStore {
 
     /// Adds a new thin-provisioned iSCSI volume (firmware assigns the LUN id).
     @discardableResult
-    public func addVolume(name: String, maxCapacityBytes: UInt64) async -> Bool {
+    public func addVolume(
+        name: String = "",
+        maxCapacityBytes: UInt64,
+        format: ESACreationFormat = .unformatted
+    ) async -> Bool {
         guard let client else { return false }
         lastError = nil
         let maxCount = snapshot?.configuration.effectiveMaxLUNCount ?? 256
@@ -1405,8 +1409,12 @@ public final class GortMonitorStore {
             return false
         }
         do {
-            let assignedLUN = try await client.addVolume(name: name, maxCapacityBytes: maxCapacityBytes)
-            log("Added volume '\(name)' (LUN \(assignedLUN), \(GortFormat.bytes(maxCapacityBytes)))", severity: .healthy)
+            let assignedLUN = try await client.addVolume(name: name, maxCapacityBytes: maxCapacityBytes, format: format)
+            let label = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            let desc = format == .unformatted
+                ? "Added unformatted volume (LUN \(assignedLUN), \(GortFormat.bytes(maxCapacityBytes)))"
+                : "Added FAT32 volume '\(label.isEmpty ? "Volume\(assignedLUN)" : label)' (LUN \(assignedLUN), \(GortFormat.bytes(maxCapacityBytes)))"
+            log(desc, severity: .healthy)
             await refreshNow()
             return true
         } catch {
@@ -1416,14 +1424,15 @@ public final class GortMonitorStore {
         }
     }
 
-    /// Renames an existing volume.
+    /// Updates a volume's in-memory display label on the Drobo (`0x55 0x0d`).
     @discardableResult
     public func renameVolume(lunID: UInt8, to newName: String) async -> Bool {
         guard let client else { return false }
         lastError = nil
+        let format = snapshot?.volumes.first(where: { $0.lunID == lunID })?.partitionFormat ?? .fat32
         do {
-            try await client.renameVolume(lunID, to: newName)
-            log("Renamed LUN \(lunID) to '\(newName)'", severity: .healthy)
+            try await client.renameVolume(lunID, to: newName, format: format)
+            log("Updated cached label for LUN \(lunID) to '\(newName)'", severity: .healthy)
             await refreshNow()
             return true
         } catch {
@@ -1638,8 +1647,8 @@ public extension GortSnapshot {
                 ESADriveBay(slotID: 7, rawStatus: 0x03, diskKind: .ssd, temperatureCelsius: 32, lifeRemainingPercent: 98, manufacturer: "Samsung SSD 870 EVO 1TB", model: "870 EVO 1TB", firmwareRevision: "SVT02B6Q", serialNumber: "S626NJ0R2", physicalCapacity: 1 * tb, managedCapacity: 1 * tb)
             ],
             volumes: [
-                ESALUNVolume(lunID: 0, uniqueID: 1001, maxCapacityBytes: 16 * tb, usedCapacityBytes: 9_200_000_000_000, name: "Media Vault", iSCSITargetName: "iqn.2026-11.com.gortcontrol:b810i.drb162801a00429.id0"),
-                ESALUNVolume(lunID: 1, uniqueID: 1002, maxCapacityBytes: 32 * tb, usedCapacityBytes: 9_200_000_000_000, name: "Archive & Backups", iSCSITargetName: "iqn.2026-11.com.gortcontrol:b810i.drb162801a00429.id1")
+                ESALUNVolume(lunID: 0, uniqueID: 1001, maxCapacityBytes: 16 * tb, usedCapacityBytes: 9_200_000_000_000, partitionFormatRaw: ESALUNFormat.hfsPlus.rawFirmwareCode, name: "Media Vault", iSCSITargetName: "iqn.2026-11.com.gortcontrol:b810i.drb162801a00429.id0"),
+                ESALUNVolume(lunID: 1, uniqueID: 1002, maxCapacityBytes: 32 * tb, usedCapacityBytes: 9_200_000_000_000, partitionFormatRaw: ESALUNFormat.ntfs.rawFirmwareCode, name: "Archive & Backups", iSCSITargetName: "iqn.2026-11.com.gortcontrol:b810i.drb162801a00429.id1")
             ],
             networkInterfaces: [
                 ESANetworkInterfaceInfo(id: 0, ipAddress: "192.168.10.42", subnetMask: "255.255.255.0", gateway: "192.168.10.1", mtu: 9000, macOrName: "Port 1 (iSCSI / Mgmt)"),

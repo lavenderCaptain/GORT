@@ -1375,14 +1375,16 @@ public actor GortClient {
     /// Adds a new thin-provisioned iSCSI volume (LUN) of the given `maxCapacityBytes`
     /// using the exact B810i FW 2.0.1 creation pipeline:
     ///   1. `0xea 0x20` (`getNextUniqueLUNID`) to allocate a monotonic unique ID.
-    ///   2. `0xea 0x12` (`createLUN`) with `[be64 maxCapacityBytes, 0, 0, be16 uniqueID]`.
+    ///   2. `0xea 0x12` (`createLUN`) with `[be64 maxCapacityBytes, 0, 0, be16 uniqueID]`,
+    ///      which creates an unformatted LUN (`mPartitionFormat = 0x01`).
     ///   3. `0xea 0x83` (`getLUNsInfoEx2`) to discover the firmware-assigned LUN id.
-    ///   4. `0xea 0x10` (`partitionFormatESA`) with `0x220`-byte format + ASCII label payload.
-    ///   5. `0x55 0x0d` (`setLUNName`) when a non-empty name is provided.
+    ///   4. When `format == .fat32`, runs `0xea 0x10` (`partitionFormatESA` op=1, subOp=0)
+    ///      and optional UTF-16LE `0x55 0x0d` (`setLUNName`).
     @discardableResult
     public func addVolume(
-        name: String,
-        maxCapacityBytes: UInt64
+        name: String = "",
+        maxCapacityBytes: UInt64,
+        format: ESACreationFormat = .unformatted
     ) async throws -> UInt8 {
         let uniqueID = try await nextUniqueLUNID()
 
@@ -1411,42 +1413,54 @@ public actor GortClient {
         }
         let assignedLUN = created.lunID
 
-        let cleanName = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        let labelText = cleanName.isEmpty ? "Volume\(assignedLUN)" : cleanName
-        var formatPayload = [UInt8](repeating: 0, count: 0x220)
-        Wire.putBE32(&formatPayload, 0, UInt32(assignedLUN))
-        Wire.putBE32(&formatPayload, 4, 1)
-        Wire.putBE32(&formatPayload, 8, 0)
-        let labelBytes = Array(labelText.utf8.prefix(0x7f))
-        formatPayload.replaceSubrange(0x0c..<(0x0c + labelBytes.count), with: labelBytes)
-        let formatCdb = ESACDB.systemOperation(
-            opcode: ESASysOp.partitionFormatESA.rawValue,
-            sequence: nextSequence(),
-            length: UInt16(formatPayload.count),
-            isDataIn: false
-        )
-        try await transport.dataOut(
-            cdb: formatCdb,
-            payload: Data(formatPayload),
-            operationName: "Add Volume (Format LUN)"
-        )
-
-        if !cleanName.isEmpty {
-            let namePage = ESAModePageCodec.generateSetLUNName(lunID: assignedLUN, name: cleanName)
-            let nameCdb = ESACDB.modeSelect10(
-                subPage: ESASubPage.setLUNName.rawValue,
-                payloadLength: UInt16(namePage.count)
+        if format == .fat32 {
+            let cleanName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            let labelText = cleanName.isEmpty ? "Volume\(assignedLUN)" : cleanName
+            var formatPayload = [UInt8](repeating: 0, count: 0x220)
+            Wire.putBE32(&formatPayload, 0, UInt32(assignedLUN))
+            Wire.putBE32(&formatPayload, 4, 1)
+            Wire.putBE32(&formatPayload, 8, 0)
+            let labelBytes = Array(labelText.utf8.prefix(0x7f))
+            formatPayload.replaceSubrange(0x0c..<(0x0c + labelBytes.count), with: labelBytes)
+            let formatCdb = ESACDB.systemOperation(
+                opcode: ESASysOp.partitionFormatESA.rawValue,
+                sequence: nextSequence(),
+                length: UInt16(formatPayload.count),
+                isDataIn: false
             )
-            try await transport.dataOut(cdb: nameCdb, payload: namePage, operationName: "Add Volume (LUN Name)")
+            try await transport.dataOut(
+                cdb: formatCdb,
+                payload: Data(formatPayload),
+                operationName: "Add Volume (Format FAT32 LUN)"
+            )
+
+            if !cleanName.isEmpty {
+                let namePage = ESAModePageCodec.generateSetLUNName(
+                    lunID: assignedLUN,
+                    name: cleanName,
+                    format: .fat32
+                )
+                let nameCdb = ESACDB.modeSelect10(
+                    subPage: ESASubPage.setLUNName.rawValue,
+                    payloadLength: UInt16(namePage.count)
+                )
+                try await transport.dataOut(cdb: nameCdb, payload: namePage, operationName: "Add Volume (LUN Name)")
+            }
         }
 
         return assignedLUN
     }
 
     /// Renames an existing volume (MODE SELECT sub-page 0x0d, ESASetLUNName).
-    public func renameVolume(_ newLunID: UInt8, to newName: String) async throws {
-        guard !newName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-        let page = ESAModePageCodec.generateSetLUNName(lunID: newLunID, name: newName)
+    /// Encodes as UTF-16BE when `format` is `.hfsPlus` (`0x04`) and UTF-16LE otherwise.
+    public func renameVolume(
+        _ newLunID: UInt8,
+        to newName: String,
+        format: ESALUNFormat = .fat32
+    ) async throws {
+        let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        let page = ESAModePageCodec.generateSetLUNName(lunID: newLunID, name: trimmed, format: format)
         let cdb = ESACDB.modeSelect10(subPage: ESASubPage.setLUNName.rawValue, payloadLength: UInt16(page.count))
         try await transport.dataOut(cdb: cdb, payload: page, operationName: "Rename Volume")
     }
@@ -1853,9 +1867,9 @@ public actor SimulatedB810iTransport: GortTransport {
     public private(set) var iscsiAdminUser: String = ""
     public private(set) var iscsiAdminPassword: String = ""
 
-    public private(set) var volumes: [(lunID: UInt8, uniqueID: UInt16, name: String, maxBytes: UInt64, usedBytes: UInt64, singleInitiator: Bool)] = [
-        (0, 1001, "Media Vault", 16 * 1_000_000_000_000, 9_200_000_000_000, true),
-        (1, 1002, "Archive & Backups", 32 * 1_000_000_000_000, 9_200_000_000_000, true)
+    public private(set) var volumes: [(lunID: UInt8, uniqueID: UInt16, name: String, maxBytes: UInt64, usedBytes: UInt64, singleInitiator: Bool, partitionFormat: UInt32)] = [
+        (0, 1001, "Media Vault", 16 * 1_000_000_000_000, 9_200_000_000_000, true, ESALUNFormat.hfsPlus.rawFirmwareCode),
+        (1, 1002, "Archive & Backups", 32 * 1_000_000_000_000, 9_200_000_000_000, true, ESALUNFormat.ntfs.rawFirmwareCode)
     ]
 
     public init(scenario: Scenario = .healthy, readOnlyLocked: Bool = false) {
@@ -1927,7 +1941,8 @@ public actor SimulatedB810iTransport: GortTransport {
                             maxBytes: $0.maxBytes,
                             usedBytes: $0.usedBytes > 0 ? $0.usedBytes : nil,
                             chapEnabled: !(perLunChapSecrets[$0.lunID]?.isEmpty ?? true),
-                            singleInitiator: $0.singleInitiator
+                            singleInitiator: $0.singleInitiator,
+                            partitionFormat: $0.partitionFormat
                         )
                     },
                     version: version,
@@ -2056,9 +2071,13 @@ public actor SimulatedB810iTransport: GortTransport {
                     throw ESAError.gortStatusError(status: 2, sense: Self.senseInvalidCDBField)
                 }
                 let lunID = slice[5]
-                let name = Self.decodeLUNName(Array(slice[6..<min(slice.count, 0x87)]))
+                guard let idx = volumes.firstIndex(where: { $0.lunID == lunID }) else {
+                    throw ESAError.gortStatusError(status: 2, sense: Self.senseInvalidCDBField)
+                }
+                let fmt = ESALUNFormat(rawFirmwareCode: volumes[idx].partitionFormat)
+                let name = Self.decodeLUNName(Array(slice[6..<min(slice.count, 0x87)]), format: fmt)
                     .trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !name.isEmpty, let idx = volumes.firstIndex(where: { $0.lunID == lunID }) else {
+                guard !name.isEmpty else {
                     throw ESAError.gortStatusError(status: 2, sense: Self.senseInvalidCDBField)
                 }
                 volumes[idx].name = name
@@ -2217,10 +2236,11 @@ public actor SimulatedB810iTransport: GortTransport {
                 volumes.append((
                     lunID: chosenLUN,
                     uniqueID: allocatedUID,
-                    name: "Volume\(chosenLUN)",
+                    name: "",
                     maxBytes: maxCap,
                     usedBytes: 0,
-                    singleInitiator: true
+                    singleInitiator: true,
+                    partitionFormat: ESALUNFormat.unformatted.rawFirmwareCode
                 ))
                 volumes.sort { $0.lunID < $1.lunID }
                 diskPackFormatted = true
@@ -2258,7 +2278,8 @@ public actor SimulatedB810iTransport: GortTransport {
                 }
                 if op == 1 && subOp == 0 {
                     volumes[idx].usedBytes = 0
-                    if !label.isEmpty { volumes[idx].name = label }
+                    volumes[idx].partitionFormat = ESALUNFormat.fat32.rawFirmwareCode
+                    volumes[idx].name = label
                     diskPackFormatted = true
                 } else if op == 3 {
                     if !label.isEmpty { volumes[idx].name = label }
@@ -2304,43 +2325,21 @@ public actor SimulatedB810iTransport: GortTransport {
         }
     }
 
-    private static func decodeLUNName(_ raw: [UInt8]) -> String {
+    /// Decodes a `0x55 0x0d ESASetLUNName` buffer strictly using the LUN's format byte order
+    /// (UTF-16BE for HFS+ `0x04`, UTF-16LE for FAT32/NTFS/Ext2) matching B810i fw 2.0.1.
+    private static func decodeLUNName(_ raw: [UInt8], format: ESALUNFormat) -> String {
         guard !raw.isEmpty else { return "" }
-        if raw.count >= 4 && raw[0] != 0 && raw[1] == 0 && raw[2] == 0 && raw[3] == 0 {
-            var scalars: [UnicodeScalar] = []
-            var off = 0
-            while off + 3 < raw.count {
-                let code = UInt32(raw[off]) | (UInt32(raw[off + 1]) << 8)
-                    | (UInt32(raw[off + 2]) << 16) | (UInt32(raw[off + 3]) << 24)
-                if code == 0 { break }
-                if let sc = UnicodeScalar(code) { scalars.append(sc) }
-                off += 4
-            }
-            return String(String.UnicodeScalarView(scalars))
+        var units: [UInt16] = []
+        var off = 0
+        while off + 1 < raw.count {
+            let u: UInt16 = format.usesUTF16BEName
+                ? ((UInt16(raw[off]) << 8) | UInt16(raw[off + 1]))
+                : (UInt16(raw[off]) | (UInt16(raw[off + 1]) << 8))
+            if u == 0 { break }
+            units.append(u)
+            off += 2
         }
-        if raw.count >= 2 && raw[0] == 0 && raw[1] != 0 {
-            var units: [UInt16] = []
-            var off = 0
-            while off + 1 < raw.count {
-                let u = (UInt16(raw[off]) << 8) | UInt16(raw[off + 1])
-                if u == 0 { break }
-                units.append(u)
-                off += 2
-            }
-            return String(decoding: units, as: UTF16.self)
-        }
-        if raw.count >= 2 && raw[0] != 0 && raw[1] == 0 {
-            var units: [UInt16] = []
-            var off = 0
-            while off + 1 < raw.count {
-                let u = UInt16(raw[off]) | (UInt16(raw[off + 1]) << 8)
-                if u == 0 { break }
-                units.append(u)
-                off += 2
-            }
-            return String(decoding: units, as: UTF16.self)
-        }
-        return raw.withUnsafeBufferPointer { Wire.cString($0, 0, maxLength: raw.count) }
+        return String(decoding: units, as: UTF16.self)
     }
 
     private static func ipv4Octets(_ s: String) -> [UInt8]? {

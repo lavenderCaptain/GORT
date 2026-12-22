@@ -569,7 +569,7 @@ struct GortKitConformanceTests {
         #expect(secondEmpty.volumes.isEmpty, "repeated empty polls should be accepted")
     }
 
-    @Test("addVolume executes 0xea 0x20 -> 0xea 0x12 -> 0xea 0x83 -> 0xea 0x10 -> 0x55 0x0d")
+    @Test("addVolume(.fat32) executes 0xea 0x20 -> 0xea 0x12 -> 0xea 0x83 -> 0xea 0x10 -> 0x55 0x0d")
     func addVolumeWirePipeline() async throws {
         actor WireSpyTransport: GortTransport {
             let backing = SimulatedB810iTransport(scenario: .healthy, readOnlyLocked: false)
@@ -596,7 +596,7 @@ struct GortKitConformanceTests {
 
         let spy = WireSpyTransport()
         let client = GortClient(transport: spy)
-        let lun = try await client.addVolume(name: "Scratch", maxCapacityBytes: 4_000_000_000_000)
+        let lun = try await client.addVolume(name: "Scratch", maxCapacityBytes: 4_000_000_000_000, format: .fat32)
         #expect(lun == 2)
         #expect(await spy.recordedOps() == [
             "IN:ea:20",
@@ -610,7 +610,23 @@ struct GortKitConformanceTests {
         let created = snap.volumes.first { $0.lunID == 2 }
         #expect(created != nil)
         #expect(created?.name == "Scratch")
+        #expect(created?.partitionFormat == .fat32)
         #expect(created?.maxCapacityBytes == 4_000_000_000_000)
+
+        // Default (.unformatted) executes ONLY 0xea 0x20 -> 0xea 0x12 -> 0xea 0x83 (no 0xea 0x10 / 0x55 0x0d)
+        let spyUnfmt = WireSpyTransport()
+        let clientUnfmt = GortClient(transport: spyUnfmt)
+        let lunUnfmt = try await clientUnfmt.addVolume(maxCapacityBytes: 4_000_000_000_000)
+        #expect(lunUnfmt == 2)
+        #expect(await spyUnfmt.recordedOps() == [
+            "IN:ea:20",
+            "OUT:ea:12",
+            "IN:ea:83",
+        ])
+        let snapUnfmt = try await clientUnfmt.pollSnapshot()
+        let createdUnfmt = snapUnfmt.volumes.first { $0.lunID == 2 }
+        #expect(createdUnfmt?.name == "")
+        #expect(createdUnfmt?.partitionFormat == .unformatted)
     }
 
     @Test("deleteVolume sends 0xea 0x13 with [be16(uniqueID), lunID, 0]")
@@ -693,7 +709,7 @@ struct GortKitConformanceTests {
         #expect(initial.configuration.effectiveMaxLUNCount == 256)
 
         for i in 2..<18 {
-            let assigned = try await client.addVolume(name: "Vol\(i)", maxCapacityBytes: 1_000_000_000_000)
+            let assigned = try await client.addVolume(name: "Vol\(i)", maxCapacityBytes: 1_000_000_000_000, format: .fat32)
             #expect(assigned == UInt8(i))
         }
         let snap = try await client.pollSnapshot()

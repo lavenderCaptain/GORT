@@ -940,7 +940,7 @@ struct VolumesListView: View {
             AddVolumeSheet(store: store)
         }
         .sheet(item: $renameTarget) { vol in
-            RenameVolumeSheet(initialName: vol.name, lunID: vol.lunID, store: store)
+            RenameVolumeSheet(volume: vol, store: store)
         }
         .sheet(item: $chapTarget) { vol in
             CHAPConfigSheet(volume: vol, store: store)
@@ -1014,6 +1014,40 @@ struct VolumeCard: View {
         activePortals.map { "\($0):3260" }.joined(separator: ", ")
     }
 
+    private var formatBadgeTint: Color {
+        switch volume.partitionFormat {
+        case .unformatted:
+            return .orange
+        case .hfsPlus, .ntfs, .ext2, .fat32:
+            return .secondary
+        case .unrecognized, .multiVolume, .coreStorage, .unknown:
+            return .secondary
+        }
+    }
+
+    private var formatHelpText: String {
+        switch volume.partitionFormat {
+        case .fat32:
+            return "Filesystem reported by Drobo firmware (FAT32, 0x00). Note: B810i fw 2.0.1 does not look up FAT32 labels in GetFsName and may show mojibake on refresh."
+        case .unformatted:
+            return "Unformatted LUN reported by Drobo firmware (0x01). Mount over iSCSI and format/name in Disk Utility or your host OS."
+        case .ntfs:
+            return "Filesystem reported by Drobo firmware (NTFS, 0x02)."
+        case .hfsPlus:
+            return "Filesystem reported by Drobo firmware (HFS+, 0x04)."
+        case .ext2:
+            return "Filesystem reported by Drobo firmware (Ext2, 0x08)."
+        case .multiVolume:
+            return "Multiple partitions reported by Drobo firmware (0x10). Individual partition labels are omitted."
+        case .unrecognized:
+            return "Unrecognized partition format reported by Drobo firmware (0x40). Modern filesystems such as APFS or exFAT are not recognized by B810i fw 2.0.1."
+        case .coreStorage:
+            return "Apple CoreStorage partition format reported by Drobo firmware (0x03000000)."
+        case .unknown(let code):
+            return String(format: "Partition format code 0x%08x reported by Drobo firmware.", code)
+        }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .center, spacing: 12) {
@@ -1030,6 +1064,14 @@ struct VolumeCard: View {
                 }
 
                 Spacer()
+
+                Text(volume.partitionFormat.displayName)
+                    .font(.caption.weight(.medium))
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(formatBadgeTint.opacity(volume.partitionFormat == .unformatted ? 0.14 : 0.10), in: Capsule())
+                    .foregroundStyle(formatBadgeTint)
+                    .help(formatHelpText)
 
                 if volume.chapEnabled {
                     Label("CHAP", systemImage: "key.fill")
@@ -1171,10 +1213,19 @@ struct AddVolumeSheet: View {
     @Environment(\.dismiss) private var dismiss
     let store: GortMonitorStore
 
+    @State private var format: ESACreationFormat = .unformatted
     @State private var name = ""
     @State private var sizeGB: Double = 2000
     @State private var isSubmitting = false
     @State private var errorMessage: String?
+
+    private var canSubmit: Bool {
+        if isSubmitting || store.isReadOnlyLocked { return false }
+        if format == .fat32 {
+            return !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+        return true
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
@@ -1186,8 +1237,39 @@ struct AddVolumeSheet: View {
                     .foregroundStyle(.secondary)
             }
 
-            TextField("Volume Name", text: $name)
-                .textFieldStyle(.roundedBorder)
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Initialization")
+                    .font(.subheadline.weight(.medium))
+                Picker("Initialization", selection: $format) {
+                    Text("Unformatted (Host OS)").tag(ESACreationFormat.unformatted)
+                    Text("FAT32 (On-Device)").tag(ESACreationFormat.fat32)
+                }
+                .labelsHidden()
+                .pickerStyle(.segmented)
+            }
+
+            if format == .unformatted {
+                Label(
+                    "Creates an unformatted LUN (0xea 0x12). Connect over iSCSI and format/name it as APFS, HFS+, exFAT, or NTFS in Disk Utility or your host OS.",
+                    systemImage: "info.circle"
+                )
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            } else {
+                VStack(alignment: .leading, spacing: 6) {
+                    TextField("FAT32 Volume Label", text: $name)
+                        .textFieldStyle(.roundedBorder)
+                    Label(
+                        "Formats FAT32 on-device (0xea 0x10). Note: B810i firmware 2.0.1 has a FAT32 label cache quirk and may display mojibake on refresh unless reformatted in your host OS.",
+                        systemImage: "exclamationmark.triangle"
+                    )
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+                }
+            }
 
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
@@ -1230,12 +1312,14 @@ struct AddVolumeSheet: View {
                     ProgressView().controlSize(.small)
                 }
                 Button("Add Volume") {
-                    let cleanName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let cleanName = format == .fat32
+                        ? name.trimmingCharacters(in: .whitespacesAndNewlines)
+                        : ""
                     let bytes = UInt64(max(100, min(64_000, sizeGB))) * 1_000_000_000
                     isSubmitting = true
                     errorMessage = nil
                     Task {
-                        let ok = await store.addVolume(name: cleanName, maxCapacityBytes: bytes)
+                        let ok = await store.addVolume(name: cleanName, maxCapacityBytes: bytes, format: format)
                         isSubmitting = false
                         if ok {
                             dismiss()
@@ -1246,36 +1330,88 @@ struct AddVolumeSheet: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .keyboardShortcut(.defaultAction)
-                .disabled(isSubmitting || store.isReadOnlyLocked || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .disabled(!canSubmit)
             }
         }
         .padding(24)
-        .frame(width: 460)
+        .frame(width: 480)
     }
 }
 
 struct RenameVolumeSheet: View {
     @Environment(\.dismiss) private var dismiss
-    let lunID: UInt8
+    let volume: ESALUNVolume
     let store: GortMonitorStore
 
     @State private var name: String
     @State private var isSubmitting = false
     @State private var errorMessage: String?
 
-    init(initialName: String, lunID: UInt8, store: GortMonitorStore) {
-        self.lunID = lunID
+    init(volume: ESALUNVolume, store: GortMonitorStore) {
+        self.volume = volume
         self.store = store
-        _name = State(initialValue: initialName)
+        _name = State(initialValue: volume.name)
+    }
+
+    private var supportsCachedRename: Bool {
+        volume.partitionFormat.exposesVolumeName
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            Text("Rename Volume (LUN \(lunID))")
-                .font(.title3.weight(.semibold))
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("Rename Volume (LUN \(volume.lunID))")
+                    .font(.title3.weight(.semibold))
+                Spacer()
+                Text(volume.partitionFormat.displayName)
+                    .font(.caption.weight(.medium))
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(Color.primary.opacity(0.08), in: Capsule())
+                    .foregroundStyle(.secondary)
+            }
+
+            if !supportsCachedRename {
+                VStack(alignment: .leading, spacing: 6) {
+                    Label(
+                        "Drobo rename has no effect for \(volume.partitionFormat.displayName) volumes",
+                        systemImage: "exclamationmark.triangle.fill"
+                    )
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(.orange)
+
+                    Text("B810i firmware 2.0.1 does not read or display names for \(volume.partitionFormat.displayName.lowercased()) volumes (such as APFS, exFAT, or unformatted LUNs) and ignores cached label updates. Please rename this volume manually in your host OS (Finder, Disk Utility, or Windows Explorer) while mounted over iSCSI.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color.orange.opacity(0.10), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            } else {
+                VStack(alignment: .leading, spacing: 6) {
+                    Label(
+                        "Updates Drobo RAM display cache only — does not rename on disk",
+                        systemImage: "exclamationmark.triangle.fill"
+                    )
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(.orange)
+
+                    Text(
+                        volume.partitionFormat == .fat32
+                        ? "This only updates the controller's in-memory label (0x55 0x0d) and does not modify the FAT32 filesystem. Because B810i fw 2.0.1 lacks FAT32 label lookup, it may revert to mojibake (湕湫睯⁮楦敬祳瑳浥) on refresh. Please rename the volume manually in Finder, Disk Utility, or Windows Explorer for a permanent change."
+                        : "This only updates the controller's temporary RAM cache (0x55 0x0d) for HFS+/NTFS/Ext2 and does not modify the filesystem on disk. Please rename the volume manually in Finder, Disk Utility, or Windows Explorer for a permanent change."
+                    )
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                }
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color.orange.opacity(0.10), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            }
 
             TextField("Volume Name", text: $name)
                 .textFieldStyle(.roundedBorder)
+                .disabled(!supportsCachedRename)
 
             if let errorMessage {
                 Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
@@ -1284,34 +1420,36 @@ struct RenameVolumeSheet: View {
             }
 
             HStack {
-                Button("Cancel", role: .cancel) { dismiss() }
+                Button(supportsCachedRename ? "Cancel" : "Close", role: .cancel) { dismiss() }
                     .keyboardShortcut(.cancelAction)
                     .disabled(isSubmitting)
                 Spacer()
                 if isSubmitting {
                     ProgressView().controlSize(.small)
                 }
-                Button("Save") {
-                    let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
-                    isSubmitting = true
-                    errorMessage = nil
-                    Task {
-                        let ok = await store.renameVolume(lunID: lunID, to: clean)
-                        isSubmitting = false
-                        if ok {
-                            dismiss()
-                        } else {
-                            errorMessage = store.lastError ?? "Failed to rename volume."
+                if supportsCachedRename {
+                    Button("Save Cache Label") {
+                        let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
+                        isSubmitting = true
+                        errorMessage = nil
+                        Task {
+                            let ok = await store.renameVolume(lunID: volume.lunID, to: clean)
+                            isSubmitting = false
+                            if ok {
+                                dismiss()
+                            } else {
+                                errorMessage = store.lastError ?? "Failed to rename volume."
+                            }
                         }
                     }
+                    .buttonStyle(.borderedProminent)
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(isSubmitting || store.isReadOnlyLocked || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
-                .buttonStyle(.borderedProminent)
-                .keyboardShortcut(.defaultAction)
-                .disabled(isSubmitting || store.isReadOnlyLocked || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         }
         .padding(24)
-        .frame(width: 400)
+        .frame(width: 470)
     }
 }
 

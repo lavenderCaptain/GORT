@@ -152,6 +152,9 @@ func jsonPayload(_ snap: GortSnapshot) -> Data {
             [
                 "lun": vol.lunID,
                 "uniqueID": vol.uniqueID,
+                "name": vol.name,
+                "format": vol.partitionFormat.displayName,
+                "formatCode": vol.partitionFormatRaw,
                 "maxCapacityBytes": vol.maxCapacityBytes,
                 "usedBytes": vol.usedCapacityBytes,
                 "chapEnabled": vol.chapEnabled,
@@ -325,7 +328,7 @@ Task {
                             let vols = try ESAModePageCodec.parseLUNInfoEx2(batches)
                             print("  decoded \(vols.count) LUN(s):")
                             for v in vols {
-                                print("    LUN \(v.lunID) \"\(v.name)\" uniqueID=\(v.uniqueID) max=\(v.maxCapacityBytes) target=\(v.iSCSITargetName)")
+                                print("    LUN \(v.lunID) [\(v.partitionFormat.displayName)] \"\(v.name)\" uniqueID=\(v.uniqueID) max=\(v.maxCapacityBytes) target=\(v.iSCSITargetName)")
                             }
                         } catch {
                             print("  decode error: \(error.localizedDescription)")
@@ -444,9 +447,10 @@ Task {
         for vol in snap.volumes {
             let cap = vol.maxCapacityBytes == 0 ? "thin (no fixed max)" : "\(GortFormat.exactTerabytes(vol.maxCapacityBytes)) max"
             let name = vol.name.isEmpty ? "" : "  \"\(vol.name)\""
+            let fmtTag = " [\(vol.partitionFormat.displayName)]"
             let chapTag = vol.chapEnabled ? " [CHAP]" : ""
             let accessTag = vol.singleInitiator ? "" : " [Multi-Host]"
-            print("  LUN \(vol.lunID) (ID \(vol.uniqueID))\(name): \(cap)\(chapTag)\(accessTag)")
+            print("  LUN \(vol.lunID) (ID \(vol.uniqueID))\(name): \(cap)\(fmtTag)\(chapTag)\(accessTag)")
         }
 
         if let info = snap.systemInfo {

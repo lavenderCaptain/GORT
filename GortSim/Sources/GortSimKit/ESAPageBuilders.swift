@@ -442,9 +442,17 @@ extension CdbDispatcher {
             let iqn = "iqn.2005-06.com.drobo:b810i.\(state.serial.lowercased()).id\(v.lunID)"
             let iqnBytes = Array(iqn.utf8.prefix(0x80))
             rec.replaceSubrange(5..<(5 + iqnBytes.count), with: iqnBytes)
-            for (j, unit) in v.name.utf16.prefix(0x40).enumerated() {
-                rec[0x86 + j * 2] = UInt8(unit & 0xFF)
-                rec[0x87 + j * 2] = UInt8(unit >> 8)
+            let fmt = ESALUNFormat(rawFirmwareCode: v.partitionFormat)
+            if fmt.exposesVolumeName {
+                for (j, unit) in v.name.utf16.prefix(0x3f).enumerated() {
+                    if fmt.usesUTF16BEName {
+                        rec[0x86 + j * 2] = UInt8(unit >> 8)
+                        rec[0x87 + j * 2] = UInt8(unit & 0xFF)
+                    } else {
+                        rec[0x86 + j * 2] = UInt8(unit & 0xFF)
+                        rec[0x87 + j * 2] = UInt8(unit >> 8)
+                    }
+                }
             }
             let allInits = state.activeInitiators[v.lunID] ?? []
             let inits = Array(allInits.prefix(4))
@@ -455,7 +463,7 @@ extension CdbDispatcher {
             rec[0x108] = chapBit | singleBit | extraBit
             Wire.putBE64(&rec, 0x109, v.maxCapacityBytes)
             Wire.putBE64(&rec, 0x111, v.usedCapacityBytes)
-            rec[0x11c] = 0x40
+            Wire.putBE32(&rec, 0x119, v.partitionFormat)
             out.append(contentsOf: rec)
             for ini in inits {
                 var blk = [UInt8](repeating: 0, count: 0xe0)

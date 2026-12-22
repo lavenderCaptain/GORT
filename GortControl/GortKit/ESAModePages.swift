@@ -687,6 +687,99 @@ public enum ESADimScale {
     }
 }
 
+/// Filesystem / partition format bitmask reported by B810i fw 2.0.1 in
+/// `0xea 0x83 getLUNsInfoEx2` at record offset `+0x119..+0x11c` (BE32
+/// `mPartitionFormat`). Determines whether `+0x86` is populated and which
+/// UTF-16 byte order fw 2.0.1 + DDService64d use for the volume name.
+public enum ESALUNFormat: Equatable, Hashable, Sendable {
+    case fat32
+    case unformatted
+    case ntfs
+    case hfsPlus
+    case ext2
+    case multiVolume
+    case unrecognized
+    case coreStorage
+    case unknown(UInt32)
+
+    public init(rawFirmwareCode: UInt32) {
+        switch rawFirmwareCode {
+        case 0x0000_0000: self = .fat32
+        case 0x0000_0001: self = .unformatted
+        case 0x0000_0002: self = .ntfs
+        case 0x0000_0004: self = .hfsPlus
+        case 0x0000_0008: self = .ext2
+        case 0x0000_0010: self = .multiVolume
+        case 0x0000_0040: self = .unrecognized
+        case 0x0300_0000: self = .coreStorage
+        default:          self = .unknown(rawFirmwareCode)
+        }
+    }
+
+    public var rawFirmwareCode: UInt32 {
+        switch self {
+        case .fat32:             return 0x0000_0000
+        case .unformatted:       return 0x0000_0001
+        case .ntfs:              return 0x0000_0002
+        case .hfsPlus:           return 0x0000_0004
+        case .ext2:              return 0x0000_0008
+        case .multiVolume:       return 0x0000_0010
+        case .unrecognized:      return 0x0000_0040
+        case .coreStorage:       return 0x0300_0000
+        case .unknown(let code): return code
+        }
+    }
+
+    public var displayName: String {
+        switch self {
+        case .fat32:             return "FAT32"
+        case .unformatted:       return "Unformatted"
+        case .ntfs:              return "NTFS"
+        case .hfsPlus:           return "HFS+"
+        case .ext2:              return "Ext2"
+        case .multiVolume:       return "Multi-Volume"
+        case .unrecognized:      return "Unrecognized"
+        case .coreStorage:       return "CoreStorage"
+        case .unknown(let code): return String(format: "Unknown (0x%08x)", code)
+        }
+    }
+
+    /// True only for HFS+ (`0x04`), which firmware (`GetHfsPlusVolName`) and
+    /// `DDService64d` (`rolw $8`) encode/decode as big-endian UTF-16. All other
+    /// named formats use little-endian UTF-16.
+    public var usesUTF16BEName: Bool {
+        self == .hfsPlus
+    }
+
+    /// True when firmware preserves a volume name in `+0x86..<+0x106`.
+    /// Unformatted, Multi-Volume, Unrecognized (APFS/exFAT/ext4), and CoreStorage
+    /// LUNs always leave `+0x86` zeroed.
+    public var exposesVolumeName: Bool {
+        switch self {
+        case .fat32, .ntfs, .hfsPlus, .ext2:
+            return true
+        case .unformatted, .multiVolume, .unrecognized, .coreStorage, .unknown:
+            return false
+        }
+    }
+}
+
+/// On-device volume initialization options implemented by B810i fw 2.0.1.
+/// (`0xea 0x12` provisions an unformatted LUN; `0xea 0x10` formats only FAT32 on-device.)
+public enum ESACreationFormat: String, CaseIterable, Identifiable, Sendable {
+    case unformatted
+    case fat32
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .unformatted: return "Unformatted (Format in Host OS)"
+        case .fat32:       return "FAT32 (Format on Drobo)"
+        }
+    }
+}
+
 public struct ESALUNVolume: Identifiable, Equatable, Sendable {
     public var id: Int { Int(lunID) }
     public let lunID: UInt8
@@ -698,6 +791,9 @@ public struct ESALUNVolume: Identifiable, Equatable, Sendable {
     public let partitionScheme: UInt8
     public let partitionCount: UInt8
     public let formatType: UInt8
+    /// Raw BE32 `mPartitionFormat` from `0xea 0x83 getLUNsInfoEx2` (`+0x119..+0x11c`).
+    public let partitionFormatRaw: UInt32
+    public var partitionFormat: ESALUNFormat { ESALUNFormat(rawFirmwareCode: partitionFormatRaw) }
     public var name: String
     public var iSCSITargetName: String
     public var connectedInitiators: [String]
@@ -716,6 +812,7 @@ public struct ESALUNVolume: Identifiable, Equatable, Sendable {
         partitionScheme: UInt8 = 2,
         partitionCount: UInt8 = 1,
         formatType: UInt8 = 0x80,
+        partitionFormatRaw: UInt32 = ESALUNFormat.unrecognized.rawFirmwareCode,
         name: String = "",
         iSCSITargetName: String = "",
         connectedInitiators: [String] = [],
@@ -729,6 +826,7 @@ public struct ESALUNVolume: Identifiable, Equatable, Sendable {
         self.partitionScheme = partitionScheme
         self.partitionCount = partitionCount
         self.formatType = formatType
+        self.partitionFormatRaw = partitionFormatRaw
         self.name = name
         self.iSCSITargetName = iSCSITargetName
         self.connectedInitiators = connectedInitiators
@@ -1528,11 +1626,11 @@ public enum ESAModePageCodec {
     //     [0x000]      LUN id (first byte — the pager resumes from this + 1)
     //     [0x003..0x04] BE16 unique LUN id
     //     [0x005..]    IQN target name (ASCII, NUL-terminated)
-    //     [0x086..]    volume name (UTF-16LE, NUL-terminated; absent = never named)
+    //     [0x086..]    volume name (UTF-16BE for HFS+ 0x04; UTF-16LE for FAT32/NTFS/Ext2; zeroed on other formats)
     //     [0x108]      flags (bit 0 = chapEnabled, bit 1 = singleInitiator, bit 2 = >4 initiators via 0x84)
     //     [0x109..0x110] BE64 provisioned max capacity (exact TiB multiples live)
     //     [0x111..0x118] BE64 used capacity (all-ones = not reported on fw 2.0.1)
-    //     [0x11c]      reserved
+    //     [0x119..0x11c] BE32 `mPartitionFormat` (`ESALUNFormat`)
 
     /// Batch size the vendor client allocates for 0x83 (0x7c00 at 0x1000a4bbd).
     public static let lunInfoEx2BatchBytes: UInt16 = 0x7c00
@@ -1606,35 +1704,26 @@ public enum ESAModePageCodec {
                             initiators.append(name)
                         }
                     }
-                    // Volume name: fixed UTF-16LE window at +0x86..<+0x106 on FW 2.0.1
-                    // (or +0x87 on some live B810i records; IQN occupies +0x05..<+0x86).
-                    // Check the fixed slot first so 1-char and non-ASCII names round-trip cleanly,
-                    // then fall back to scanning from +0x35 for legacy fixtures.
+                    let partitionFormatRaw = Wire.be32(b, base + 0x119)
+                    let partitionFormat = ESALUNFormat(rawFirmwareCode: partitionFormatRaw)
+
+                    // Volume name at fixed window +0x86..<+0x106 (IQN occupies +0x05..<+0x86).
+                    // Per fw 2.0.1 (`FillLunInfoEx2` + `HAManager::modeSelect` 0x0d) and DDService64d:
+                    // HFS+ (`0x04`) uses UTF-16BE (`rolw $8`), while FAT32/NTFS/Ext2 use UTF-16LE.
                     var name = ""
+                    let nameStart = base + 0x86
                     let nameEnd = base + 0x106
-                    if !(b[base + 0x86] == 0 && b[base + 0x87] == 0) {
+                    if !(b[nameStart] == 0 && b[nameStart + 1] == 0) {
                         var units: [UInt16] = []
-                        var k = (b[base + 0x86] == 0 && b[base + 0x87] != 0 && b[base + 0x88] == 0)
-                            ? (base + 0x87)
-                            : (base + 0x86)
+                        var k = nameStart
                         while k + 1 < nameEnd, !(b[k] == 0 && b[k + 1] == 0) {
-                            units.append(UInt16(b[k]) | (UInt16(b[k + 1]) << 8))
+                            let unit: UInt16 = partitionFormat.usesUTF16BEName
+                                ? ((UInt16(b[k]) << 8) | UInt16(b[k + 1]))
+                                : (UInt16(b[k]) | (UInt16(b[k + 1]) << 8))
+                            units.append(unit)
                             k += 2
                         }
                         name = String(decoding: units, as: UTF16.self)
-                    } else {
-                        var j = base + 0x35
-                        while j + 3 < nameEnd, !(b[j] != 0 && b[j + 1] == 0 && b[j + 2] != 0 && b[j + 3] == 0) {
-                            j += 1
-                        }
-                        if j + 3 < nameEnd {
-                            var units: [UInt16] = []
-                            while j + 1 < nameEnd, !(b[j] == 0 && b[j + 1] == 0) {
-                                units.append(UInt16(b[j]) | (UInt16(b[j + 1]) << 8))
-                                j += 2
-                            }
-                            name = String(decoding: units, as: UTF16.self)
-                        }
                     }
                     // Capacity fields (both BE64, byte-swapped by HToN in OEM):
                     //   +0x109 = provisioned max capacity — live values are exact
@@ -1656,6 +1745,8 @@ public enum ESAModePageCodec {
                         uniqueID: uniqueID,
                         maxCapacityBytes: provMax == UInt64.max ? 0 : provMax,
                         usedCapacityBytes: rawUsed == UInt64.max ? 0 : rawUsed,
+                        formatType: UInt8(truncatingIfNeeded: partitionFormatRaw),
+                        partitionFormatRaw: partitionFormatRaw,
                         name: name,
                         iSCSITargetName: iqn,
                         connectedInitiators: initiators,
@@ -1669,10 +1760,8 @@ public enum ESAModePageCodec {
     }
 
     /// Generates one 0x83 batch exactly as B810i fw 2.0.1 serves it: 3-byte header +
-    /// N x 0x11d fixed records (IQN ASCII at +5, UTF-16LE name at +0x86,
-    /// provisioned BE64 at +0x109, used BE64 at +0x111). Pass nil capacities to
-    /// emit the all-ones sentinel the live unit carries at +0x111 (used) — and,
-    /// hypothetically, at +0x109 (provisioned) on units that don't report it.
+    /// N x 0x11d fixed records (IQN ASCII at +5, UTF-16 name at +0x86,
+    /// provisioned BE64 at +0x109, used BE64 at +0x111, `mPartitionFormat` BE32 at +0x119).
     public static func generateLUNInfoEx2Batch(
         records: [(lunID: UInt8, uniqueID: UInt16, iqn: String, name: String, maxBytes: UInt64?, usedBytes: UInt64?)],
         version: UInt8 = 1,
@@ -1688,7 +1777,8 @@ public enum ESAModePageCodec {
                     maxBytes: $0.maxBytes,
                     usedBytes: $0.usedBytes,
                     chapEnabled: false,
-                    singleInitiator: true
+                    singleInitiator: true,
+                    partitionFormat: ESALUNFormat.ntfs.rawFirmwareCode
                 )
             },
             version: version,
@@ -1702,6 +1792,33 @@ public enum ESAModePageCodec {
         version: UInt8 = 1,
         moreFlag: UInt8 = 1
     ) -> Data {
+        generateLUNInfoEx2Batch(
+            records: records.map {
+                (
+                    lunID: $0.lunID,
+                    uniqueID: $0.uniqueID,
+                    iqn: $0.iqn,
+                    name: $0.name,
+                    maxBytes: $0.maxBytes,
+                    usedBytes: $0.usedBytes,
+                    chapEnabled: $0.chapEnabled,
+                    singleInitiator: $0.singleInitiator,
+                    partitionFormat: ESALUNFormat.ntfs.rawFirmwareCode
+                )
+            },
+            version: version,
+            moreFlag: moreFlag
+        )
+    }
+
+    /// Full overload with explicit `partitionFormat` (`mPartitionFormat` BE32 at `+0x119..+0x11c`).
+    /// Encodes `+0x86` as UTF-16BE for `.hfsPlus` (`0x04`), UTF-16LE for FAT32/NTFS/Ext2, and
+    /// zeroes `+0x86` when `!fmt.exposesVolumeName`.
+    public static func generateLUNInfoEx2Batch(
+        records: [(lunID: UInt8, uniqueID: UInt16, iqn: String, name: String, maxBytes: UInt64?, usedBytes: UInt64?, chapEnabled: Bool, singleInitiator: Bool, partitionFormat: UInt32)],
+        version: UInt8 = 1,
+        moreFlag: UInt8 = 1
+    ) -> Data {
         var out = [UInt8](repeating: 0, count: 3 + records.count * 0x11d)
         out[0] = version
         out[1] = UInt8(records.count)
@@ -1712,17 +1829,23 @@ public enum ESAModePageCodec {
             Wire.putBE16(&out, base + 3, rec.uniqueID)
             let iqnBytes = Array(rec.iqn.utf8.prefix(0x80))
             out.replaceSubrange((base + 5)..<(base + 5 + iqnBytes.count), with: iqnBytes)
-            let nameBytes = Array(rec.name.utf16.prefix(0x40))
-            if !nameBytes.isEmpty {
+            let fmt = ESALUNFormat(rawFirmwareCode: rec.partitionFormat)
+            if fmt.exposesVolumeName {
+                let nameBytes = Array(rec.name.utf16.prefix(0x3f))
                 for (j, unit) in nameBytes.enumerated() {
-                    out[base + 0x86 + j * 2] = UInt8(unit & 0xFF)
-                    out[base + 0x87 + j * 2] = UInt8(unit >> 8)
+                    if fmt.usesUTF16BEName {
+                        out[base + 0x86 + j * 2] = UInt8(unit >> 8)
+                        out[base + 0x87 + j * 2] = UInt8(unit & 0xFF)
+                    } else {
+                        out[base + 0x86 + j * 2] = UInt8(unit & 0xFF)
+                        out[base + 0x87 + j * 2] = UInt8(unit >> 8)
+                    }
                 }
             }
             out[base + 0x108] = (rec.chapEnabled ? 0x01 : 0x00) | (rec.singleInitiator ? 0x02 : 0x00)
             Wire.putBE64(&out, base + 0x109, rec.maxBytes ?? UInt64.max) // provisioned; nil = sentinel
             Wire.putBE64(&out, base + 0x111, rec.usedBytes ?? UInt64.max) // used; nil = sentinel (live fw)
-            out[base + 0x11c] = 0x40
+            Wire.putBE32(&out, base + 0x119, rec.partitionFormat)
         }
         return Data(out)
     }
@@ -1778,7 +1901,11 @@ public enum ESAModePageCodec {
 
     // MARK: 0x0d ESASetLUNName (generate @ 0x1000a1ab2)
 
-    public static func generateSetLUNName(lunID: UInt8, name: String) -> Data {
+    public static func generateSetLUNName(
+        lunID: UInt8,
+        name: String,
+        format: ESALUNFormat = .fat32
+    ) -> Data {
         let total = 0x87
         var buf = [UInt8](repeating: 0, count: total)
         buf[0] = ESACDB.modePageCode
@@ -1786,8 +1913,17 @@ public enum ESAModePageCodec {
         Wire.putBE16(&buf, 2, UInt16(total - 4))
         buf[4] = 0x01
         buf[5] = lunID
-        let nBytes = Array(name.utf8.prefix(0x80))
-        buf.replaceSubrange(6..<(6 + nBytes.count), with: nBytes)
+        let units = Array(name.utf16.prefix(0x3f))
+        for (idx, unit) in units.enumerated() {
+            let off = 6 + idx * 2
+            if format.usesUTF16BEName {
+                buf[off] = UInt8(unit >> 8)
+                buf[off + 1] = UInt8(unit & 0xff)
+            } else {
+                buf[off] = UInt8(unit & 0xff)
+                buf[off + 1] = UInt8(unit >> 8)
+            }
+        }
         return Data(buf)
     }
 

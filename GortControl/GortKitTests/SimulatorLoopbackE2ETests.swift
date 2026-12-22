@@ -571,12 +571,30 @@ struct SimulatorLoopbackE2ETests {
 
         let client = GortClient(transport: tcp)
 
-        // 1. Add volume LUN 2 -> relabel via op=3 -> format LUN 2 via op=1 (must isolate LUN 0 usedBytes!)
-        let lun2 = try await client.addVolume(name: "ScratchTCP", maxCapacityBytes: 4_000_000_000_000)
+        // 1. Add volume LUN 2 (FAT32) -> relabel via op=3 -> isolate LUN 0 usedBytes!
+        let lun2 = try await client.addVolume(name: "ScratchTCP", maxCapacityBytes: 4_000_000_000_000, format: .fat32)
         #expect(lun2 == 2)
         var snap = try await client.pollSnapshot()
         #expect(snap.volumes.map(\.lunID) == [0, 1, 2])
+        #expect(snap.volumes.first(where: { $0.lunID == 2 })?.partitionFormat == .fat32)
         #expect(snap.volumes[0].usedCapacityBytes == 9_200_000_000_000) // untouched by LUN 2 format
+
+        // Also verify default addVolume() creates an Unformatted (0x01) LUN 3 with blank name
+        // and that renameVolume on Unformatted still exposes name == "" in 0xea 0x83.
+        let lun3 = try await client.addVolume(maxCapacityBytes: 1_000_000_000_000)
+        #expect(lun3 == 3)
+        try await client.renameVolume(lun3, to: "IgnoredName", format: .unformatted)
+        snap = try await client.pollSnapshot()
+        let unfmtVol = snap.volumes.first(where: { $0.lunID == 3 })
+        #expect(unfmtVol?.partitionFormat == .unformatted)
+        #expect(unfmtVol?.name == "")
+        try await client.deleteVolume(lun3, uniqueID: unfmtVol?.uniqueID ?? 0)
+
+        // Verify UTF-16BE non-ASCII rename on LUN 0 (HFS+) preserves special characters
+        try await client.renameVolume(0, to: "Vault — ©2026", format: .hfsPlus)
+        snap = try await client.pollSnapshot()
+        #expect(snap.volumes.first(where: { $0.lunID == 0 })?.name == "Vault — ©2026")
+        #expect(snap.volumes.first(where: { $0.lunID == 0 })?.partitionFormat == .hfsPlus)
 
         // op=3 relabel keeps usedCapacityBytes on LUN 0
         var relabelPayload = [UInt8](repeating: 0, count: 0x220)
@@ -732,8 +750,11 @@ struct SimulatorLoopbackE2ETests {
         #expect(store.snapshot?.networkInterfaces[0].mtu == 4000)
         #expect(store.snapshot?.networkInterfaces[1].ipAddress == "10.44.2.10")
 
-        #expect(await store.addVolume(name: "StoreVol", maxCapacityBytes: 3_000_000_000_000))
-        #expect(store.snapshot?.volumes.contains(where: { $0.lunID == 2 && $0.name == "StoreVol" }) == true)
+        #expect(await store.addVolume(name: "StoreVol", maxCapacityBytes: 3_000_000_000_000, format: .fat32))
+        #expect(store.snapshot?.volumes.contains(where: { $0.lunID == 2 && $0.name == "StoreVol" && $0.partitionFormat == .fat32 }) == true)
+        #expect(await store.addVolume(maxCapacityBytes: 1_000_000_000_000))
+        #expect(store.snapshot?.volumes.contains(where: { $0.lunID == 3 && $0.name == "" && $0.partitionFormat == .unformatted }) == true)
+        #expect(await store.deleteVolume(lunID: 3))
         #expect(await store.setSingleInitiator(lunID: 0, enforce: false))
         #expect(store.snapshot?.volumes.first(where: { $0.lunID == 0 })?.singleInitiator == false)
         #expect(await store.setCHAP(lunID: 1, secret: "StoreSecret123"))

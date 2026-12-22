@@ -84,7 +84,7 @@ public struct VolumeState: Equatable, Sendable, Codable {
     public var lunID: UInt8
     /// Monotonically allocated 16-bit unique LUN ID returned by sysop `0x20` (`getNextUniqueLUNID`).
     public var uniqueID: UInt16
-    /// Human-readable volume label (encoded as UTF-16LE in `0x83 getLUNsInfoEx2`).
+    /// Human-readable volume label (encoded as UTF-16BE for HFS+ or UTF-16LE otherwise in `0x83`).
     public var name: String
     /// Thin-provisioned virtual maximum capacity in bytes.
     public var maxCapacityBytes: UInt64
@@ -92,6 +92,12 @@ public struct VolumeState: Equatable, Sendable, Codable {
     public var usedCapacityBytes: UInt64
     /// When `true`, enforces single-initiator access (`0x0b ESASetSingleInitiator`).
     public var singleInitiator: Bool
+    /// Raw BE32 `mPartitionFormat` emitted at `+0x119..+0x11c` of `0x83 getLUNsInfoEx2`.
+    public var partitionFormat: UInt32
+
+    enum CodingKeys: String, CodingKey {
+        case lunID, uniqueID, name, maxCapacityBytes, usedCapacityBytes, singleInitiator, partitionFormat
+    }
 
     public init(
         lunID: UInt8,
@@ -99,7 +105,8 @@ public struct VolumeState: Equatable, Sendable, Codable {
         name: String,
         maxCapacityBytes: UInt64,
         usedCapacityBytes: UInt64 = 0,
-        singleInitiator: Bool = true
+        singleInitiator: Bool = true,
+        partitionFormat: UInt32 = ESALUNFormat.ntfs.rawFirmwareCode
     ) {
         self.lunID = lunID
         self.uniqueID = uniqueID ?? UInt16(truncatingIfNeeded: 1000 + Int(lunID))
@@ -107,6 +114,29 @@ public struct VolumeState: Equatable, Sendable, Codable {
         self.maxCapacityBytes = maxCapacityBytes
         self.usedCapacityBytes = usedCapacityBytes
         self.singleInitiator = singleInitiator
+        self.partitionFormat = partitionFormat
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        lunID = try c.decode(UInt8.self, forKey: .lunID)
+        uniqueID = try c.decode(UInt16.self, forKey: .uniqueID)
+        name = try c.decode(String.self, forKey: .name)
+        maxCapacityBytes = try c.decode(UInt64.self, forKey: .maxCapacityBytes)
+        usedCapacityBytes = try c.decode(UInt64.self, forKey: .usedCapacityBytes)
+        singleInitiator = try c.decode(Bool.self, forKey: .singleInitiator)
+        partitionFormat = try c.decodeIfPresent(UInt32.self, forKey: .partitionFormat) ?? ESALUNFormat.ntfs.rawFirmwareCode
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(lunID, forKey: .lunID)
+        try c.encode(uniqueID, forKey: .uniqueID)
+        try c.encode(name, forKey: .name)
+        try c.encode(maxCapacityBytes, forKey: .maxCapacityBytes)
+        try c.encode(usedCapacityBytes, forKey: .usedCapacityBytes)
+        try c.encode(singleInitiator, forKey: .singleInitiator)
+        try c.encode(partitionFormat, forKey: .partitionFormat)
     }
 }
 
@@ -440,14 +470,16 @@ public struct SimDeviceState: Equatable, Sendable, Codable {
                 uniqueID: 1001,
                 name: "SimVol-Alpha",
                 maxCapacityBytes: 2_000_000_000_000,
-                usedCapacityBytes: 400_000_000_000
+                usedCapacityBytes: 400_000_000_000,
+                partitionFormat: ESALUNFormat.hfsPlus.rawFirmwareCode
             ),
             VolumeState(
                 lunID: 1,
                 uniqueID: 1002,
                 name: "SimVol-Beta",
                 maxCapacityBytes: 4_000_000_000_000,
-                usedCapacityBytes: 1_200_000_000_000
+                usedCapacityBytes: 1_200_000_000_000,
+                partitionFormat: ESALUNFormat.ntfs.rawFirmwareCode
             )
         ]
         s.nextUniqueLUNID = 1003
@@ -465,7 +497,8 @@ public struct SimDeviceState: Equatable, Sendable, Codable {
         name: String,
         maxCapacityBytes: UInt64,
         uniqueID: UInt16? = nil,
-        usedCapacityBytes: UInt64 = 0
+        usedCapacityBytes: UInt64 = 0,
+        partitionFormat: UInt32 = ESALUNFormat.ntfs.rawFirmwareCode
     ) -> Bool {
         if let idx = volumes.firstIndex(where: { $0.lunID == lunID }) {
             volumes[idx].maxCapacityBytes = maxCapacityBytes
@@ -480,7 +513,8 @@ public struct SimDeviceState: Equatable, Sendable, Codable {
             uniqueID: uid,
             name: name,
             maxCapacityBytes: maxCapacityBytes,
-            usedCapacityBytes: usedCapacityBytes
+            usedCapacityBytes: usedCapacityBytes,
+            partitionFormat: partitionFormat
         ))
         volumes.sort { $0.lunID < $1.lunID }
         diskPackFormatted = true

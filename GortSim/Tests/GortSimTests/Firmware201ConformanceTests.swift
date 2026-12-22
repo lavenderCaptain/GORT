@@ -593,4 +593,68 @@ struct Firmware201ConformanceTests {
             try t.dataOut(cdb: ESACDB.modeSelect10(subPage: 0x0a, payloadLength: UInt16(badChap.count)), payload: badChap)
         }
     }
+
+    @Test("0xea 0x12 creates .unformatted (0x01), 0xea 0x10 sets .fat32 (0x00), 0x40 blanks +0x86, HFS+ UTF-16BE vs raw UTF-8 mojibake on 0x55 0x0d")
+    func partitionFormatAndStrictNameEncoding() throws {
+        var state = SimDeviceState.simulatorPreset()
+        state.volumes.append(
+            VolumeState(
+                lunID: 2,
+                uniqueID: 1005,
+                name: "HiddenName",
+                maxCapacityBytes: 2_000_000_000_000,
+                partitionFormat: ESALUNFormat.unrecognized.rawFirmwareCode
+            )
+        )
+        let engine = SimEngine(state: state)
+        let t = LoopbackTransport(engine: engine)
+        try t.login()
+
+        // 1. 0xea 0x12 creates .unformatted (0x01) with blank name
+        var createPayload = [UInt8](repeating: 0, count: 12)
+        Wire.putBE64(&createPayload, 0, 2_000_000_000_000)
+        Wire.putBE16(&createPayload, 10, 1006)
+        try t.dataOut(cdb: ESACDB.systemOperation(opcode: ESASysOp.createLUN.rawValue, sequence: 1, length: 12, isDataIn: false), payload: Data(createPayload))
+
+        let rawEx2 = Array(try t.sysopDataIn(opcode: ESASysOp.getLUNsInfoEx2.rawValue, length: ESAModePageCodec.lunInfoEx2BatchBytes))
+        // LUN 2 (.unrecognized 0x40) blanks +0x86..<+0x106
+        let rec2Base = 3 + 2 * 0x11d
+        #expect(rawEx2[(rec2Base + 0x86)..<(rec2Base + 0x106)].allSatisfy { $0 == 0 })
+
+        let parsed = try ESAModePageCodec.parseLUNInfoEx2([Data(rawEx2)])
+        #expect(parsed.first(where: { $0.lunID == 0 })?.partitionFormat == .hfsPlus)
+        #expect(parsed.first(where: { $0.lunID == 1 })?.partitionFormat == .ntfs)
+        #expect(parsed.first(where: { $0.lunID == 2 })?.partitionFormat == .unrecognized)
+        #expect(parsed.first(where: { $0.lunID == 2 })?.name == "")
+        #expect(parsed.first(where: { $0.lunID == 3 })?.partitionFormat == .unformatted)
+        #expect(parsed.first(where: { $0.lunID == 3 })?.name == "")
+
+        // 2. 0xea 0x10 op=1 transitions LUN 3 to .fat32 (0x00)
+        var fmt3 = [UInt8](repeating: 0, count: 0x220)
+        Wire.putBE32(&fmt3, 0, 3)
+        Wire.putBE32(&fmt3, 4, 1)
+        let lbl3 = Array("FAT32Vol".utf8)
+        fmt3.replaceSubrange(0x0c..<(0x0c + lbl3.count), with: lbl3)
+        try t.dataOut(cdb: ESACDB.systemOperation(opcode: ESASysOp.partitionFormatESA.rawValue, sequence: 2, length: 0x220, isDataIn: false), payload: Data(fmt3))
+        let afterFmt = try ESAModePageCodec.parseLUNInfoEx2([try t.sysopDataIn(opcode: ESASysOp.getLUNsInfoEx2.rawValue, length: ESAModePageCodec.lunInfoEx2BatchBytes)])
+        #expect(afterFmt.first(where: { $0.lunID == 3 })?.partitionFormat == .fat32)
+        #expect(afterFmt.first(where: { $0.lunID == 3 })?.name == "FAT32Vol")
+
+        // 3. HFS+ (LUN 0) uses UTF-16BE in both 0x55 0x0d and 0xea 0x83
+        let hfsRename = ESAModePageCodec.generateSetLUNName(lunID: 0, name: "Photos — ©", format: .hfsPlus)
+        try t.dataOut(cdb: ESACDB.modeSelect10(subPage: 0x0d, payloadLength: UInt16(hfsRename.count)), payload: hfsRename)
+        let rawHfs = Array(try t.sysopDataIn(opcode: ESASysOp.getLUNsInfoEx2.rawValue, length: ESAModePageCodec.lunInfoEx2BatchBytes))
+        #expect(rawHfs[3 + 0x86] == 0x00 && rawHfs[3 + 0x87] == UInt8(ascii: "P"))
+        let afterHfs = try ESAModePageCodec.parseLUNInfoEx2([Data(rawHfs)])
+        #expect(afterHfs.first(where: { $0.lunID == 0 })?.name == "Photos — ©")
+
+        // 4. Raw UTF-8 "Testycle" passed to 0x55 0x0d on a FAT32 LUN produces UTF-16LE mojibake "敔瑳捹敬"
+        var badUtf8 = [UInt8](repeating: 0, count: 0x87)
+        badUtf8[0] = 0x7a; badUtf8[1] = 0x0d; Wire.putBE16(&badUtf8, 2, 0x83); badUtf8[4] = 0x01; badUtf8[5] = 3
+        let rawAscii = Array("Testycle".utf8)
+        badUtf8.replaceSubrange(6..<(6 + rawAscii.count), with: rawAscii)
+        try t.dataOut(cdb: ESACDB.modeSelect10(subPage: 0x0d, payloadLength: UInt16(badUtf8.count)), payload: Data(badUtf8))
+        let afterMojibake = try ESAModePageCodec.parseLUNInfoEx2([try t.sysopDataIn(opcode: ESASysOp.getLUNsInfoEx2.rawValue, length: ESAModePageCodec.lunInfoEx2BatchBytes)])
+        #expect(afterMojibake.first(where: { $0.lunID == 3 })?.name == "敔瑳捹敬")
+    }
 }
