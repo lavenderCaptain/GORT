@@ -1465,6 +1465,9 @@ public enum ESAModePageCodec {
 
     // MARK: 0x0a ESASetCHAP (generate @ 0x1000a166a, parse @ 0x1000a1602; [5]=lunID on B810i fw 2.0.1)
 
+    /// Firmware `HAManager::SetCHAPPassword` NUL-terminates the decrypted 17-byte buffer at index 16 (`0x10`).
+    public static let maxCHAPSecretUTF8Bytes = 16
+
     public static func generateSetCHAP(lunID: UInt8, secret: String) -> Data {
         generateSetCHAP(secret: secret, flag: lunID)
     }
@@ -1530,7 +1533,7 @@ public enum ESAModePageCodec {
     //     [0x003..0x04] BE16 unique LUN id
     //     [0x005..]    IQN target name (ASCII, NUL-terminated)
     //     [0x086..]    volume name (UTF-16LE, NUL-terminated; absent = never named)
-    //     [0x108]      flags (bit2 = single-initiator on version >= 2 firmware)
+    //     [0x108]      flags (bit 0 = chapEnabled, bit 1 = singleInitiator, bit 2 = >4 initiators via 0x84)
     //     [0x109..0x110] BE64 provisioned max capacity (exact TiB multiples live)
     //     [0x111..0x118] BE64 used capacity (all-ones = not reported on fw 2.0.1)
     //     [0x11c]      reserved
@@ -1651,6 +1654,7 @@ public enum ESAModePageCodec {
                     // page's pool-aggregate slot-0 numbers leak into LUN 0.)
                     let provMax = Wire.be64(b, base + 0x109)
                     let rawUsed = Wire.be64(b, base + 0x111)
+                    let flags = b[base + 0x108]
                     volumes.append(ESALUNVolume(
                         lunID: lunID,
                         uniqueID: uniqueID,
@@ -1658,7 +1662,9 @@ public enum ESAModePageCodec {
                         usedCapacityBytes: rawUsed == UInt64.max ? 0 : rawUsed,
                         name: name,
                         iSCSITargetName: iqn,
-                        connectedInitiators: initiators
+                        connectedInitiators: initiators,
+                        chapEnabled: (flags & 0x01) != 0,
+                        singleInitiator: (flags & 0x02) != 0
                     ))
                 }
             }
@@ -1673,6 +1679,30 @@ public enum ESAModePageCodec {
     /// hypothetically, at +0x109 (provisioned) on units that don't report it.
     public static func generateLUNInfoEx2Batch(
         records: [(lunID: UInt8, uniqueID: UInt16, iqn: String, name: String, maxBytes: UInt64?, usedBytes: UInt64?)],
+        version: UInt8 = 1,
+        moreFlag: UInt8 = 1
+    ) -> Data {
+        generateLUNInfoEx2Batch(
+            records: records.map {
+                (
+                    lunID: $0.lunID,
+                    uniqueID: $0.uniqueID,
+                    iqn: $0.iqn,
+                    name: $0.name,
+                    maxBytes: $0.maxBytes,
+                    usedBytes: $0.usedBytes,
+                    chapEnabled: false,
+                    singleInitiator: true
+                )
+            },
+            version: version,
+            moreFlag: moreFlag
+        )
+    }
+
+    /// Overload with explicit per-LUN flags (`bit 0 = chapEnabled`, `bit 1 = singleInitiator`).
+    public static func generateLUNInfoEx2Batch(
+        records: [(lunID: UInt8, uniqueID: UInt16, iqn: String, name: String, maxBytes: UInt64?, usedBytes: UInt64?, chapEnabled: Bool, singleInitiator: Bool)],
         version: UInt8 = 1,
         moreFlag: UInt8 = 1
     ) -> Data {
@@ -1693,6 +1723,7 @@ public enum ESAModePageCodec {
                     out[base + 0x87 + j * 2] = UInt8(unit >> 8)
                 }
             }
+            out[base + 0x108] = (rec.chapEnabled ? 0x01 : 0x00) | (rec.singleInitiator ? 0x02 : 0x00)
             Wire.putBE64(&out, base + 0x109, rec.maxBytes ?? UInt64.max) // provisioned; nil = sentinel
             Wire.putBE64(&out, base + 0x111, rec.usedBytes ?? UInt64.max) // used; nil = sentinel (live fw)
             out[base + 0x11c] = 0x40

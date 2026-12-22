@@ -5,7 +5,7 @@
 //  Builds the 310-byte (0x136) GORTMGMT device-info packet the B810i pushes
 //  over a fresh TCP connection during discovery (FillServerInfo @ 0x978b8).
 //
-//  Byte layout anchored to the live capture captures/real_192.168.2.3.bin:
+//  Byte layout anchored to the live capture analysis/captures/real_192.168.2.3.bin:
 //
 //    0x00..0x07  "GORTMGMT"
 //    0x08        0x01

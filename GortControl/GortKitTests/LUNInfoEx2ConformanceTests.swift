@@ -235,6 +235,7 @@ struct LUNInfoEx2ConformanceTests {
         // the BE64 @ +0x111 (used) is all-ones on this firmware -> 0.
         #expect(vols.map(\.maxCapacityBytes) == [4_398_046_511_104, 17_592_186_044_416, 2_199_023_185_920, 17_592_186_044_416])
         #expect(vols.allSatisfy { $0.usedCapacityBytes == 0 })
+        #expect(vols.allSatisfy { !$0.chapEnabled && $0.singleInitiator })
     }
 
     // MARK: Batch 3 — records with trailing connected-initiator blocks
@@ -321,5 +322,24 @@ struct LUNInfoEx2ConformanceTests {
         #expect(vols.count == 2)
         #expect(vols[0].name == "X")
         #expect(vols[1].name == "日本")
+    }
+
+    @Test("generateLUNInfoEx2Batch -> parseLUNInfoEx2 preserves [0x108] chapEnabled (bit0) and singleInitiator (bit1)")
+    func ex2FlagsRoundTrip() throws {
+        let recs: [(lunID: UInt8, uniqueID: UInt16, iqn: String, name: String, maxBytes: UInt64?, usedBytes: UInt64?, chapEnabled: Bool, singleInitiator: Bool)] = [
+            (0, 1001, "iqn.2026-11.com.gortcontrol:b810i.sim.lun0", "CHAPSingle", 2_000_000_000_000, nil, true, true),
+            (1, 1002, "iqn.2026-11.com.gortcontrol:b810i.sim.lun1", "OpenMulti", 4_000_000_000_000, nil, false, false),
+            (2, 1003, "iqn.2026-11.com.gortcontrol:b810i.sim.lun2", "CHAPMulti", 8_000_000_000_000, nil, true, false)
+        ]
+        let batch = ESAModePageCodec.generateLUNInfoEx2Batch(records: recs)
+        let bytes = Array(batch)
+        #expect(bytes[3 + 0x108] == 0x03)
+        #expect(bytes[3 + 0x11d + 0x108] == 0x00)
+        #expect(bytes[3 + 2 * 0x11d + 0x108] == 0x01)
+        let vols = try ESAModePageCodec.parseLUNInfoEx2([batch])
+        #expect(vols.count == 3)
+        #expect(vols[0].chapEnabled == true && vols[0].singleInitiator == true)
+        #expect(vols[1].chapEnabled == false && vols[1].singleInitiator == false)
+        #expect(vols[2].chapEnabled == true && vols[2].singleInitiator == false)
     }
 }

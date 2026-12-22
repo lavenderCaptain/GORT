@@ -275,14 +275,21 @@ struct ContentView: View {
         if store.isSimulated {
             return "Offline Demo Scenario"
         }
+        let active = store.activeHostAddress
+        let portSuffix: String = {
+            guard let p = store.activePort, p != GortProtocol.managementPort else { return "" }
+            return ":\(p)"
+        }()
         if store.isConnectedToSimulatorProcess, let snap = store.snapshot {
-            return "GORT Sim · \(snap.serialNumber) · \(store.savedHostAddress)"
+            let hostLabel = active.isEmpty ? snap.host : "\(active)\(portSuffix)"
+            return "GORT Sim · \(snap.serialNumber) · \(hostLabel)"
         }
         if store.isConnected, let snap = store.snapshot {
+            let primary = active.isEmpty ? snap.host : "\(active)\(portSuffix)"
             let alts = store.connectedAlternateAddresses
             let ipSummary = alts.isEmpty
-                ? store.savedHostAddress
-                : "\(store.savedHostAddress) (secondary: \(alts.joined(separator: ", ")))"
+                ? primary
+                : "\(primary) (secondary: \(alts.joined(separator: ", ")))"
             return "B810i · \(snap.serialNumber) · \(ipSummary)"
         }
         return "Read-Only Safe Mode"
@@ -338,9 +345,15 @@ private struct DeviceSidebarRow: View {
     }
 
     private var isActive: Bool {
-        store.isConnected && !store.isSimulated && (
-            store.savedHostAddress == hit.sourceAddress || hit.alternateAddresses.contains(store.savedHostAddress)
-        )
+        guard store.isConnected, !store.isSimulated else { return false }
+        let active = store.activeHostAddress
+        guard !active.isEmpty else { return false }
+        if let connectedSerial = store.snapshot?.serialNumber,
+           !connectedSerial.isEmpty,
+           !hit.serialOrName.isEmpty {
+            return connectedSerial.caseInsensitiveCompare(hit.serialOrName) == .orderedSame
+        }
+        return active == hit.sourceAddress || hit.alternateAddresses.contains(active)
     }
 
     private var displayTitle: String {

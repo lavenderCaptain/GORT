@@ -7,7 +7,7 @@
 #   targets_list   file of lines: <label>\t<0xADDR or symbol>
 #   out_file       default: analysis/decompiled_sim/out_<stamp>.txt
 #   max_bytes      per-function C truncation, default 60000
-#   binary         default: b810i-analysis-handoff/firmware/iscsiTgt
+#   binary         default: analysis/firmware/iscsiTgt
 #   proj_name      default: b810i_sim
 #   proj_dir       default: analysis/ghidra_proj/b810i_sim
 #
@@ -21,7 +21,7 @@ GHIDRA="$REPO/ghidra/ghidra_12.2_PUBLIC"
 LIST="$1"
 OUT="${2:-$REPO/analysis/decompiled_sim/out_$(date +%Y%m%d_%H%M%S).txt}"
 MAXB="${3:-60000}"
-BIN="${4:-$REPO/b810i-analysis-handoff/firmware/iscsiTgt}"
+BIN="${4:-$REPO/analysis/firmware/iscsiTgt}"
 PROJ_NAME="${5:-b810i_sim}"
 PDIR="${6:-$REPO/analysis/ghidra_proj/$PROJ_NAME}"
 SCRIPTS="$REPO/analysis/ghidra_scripts"

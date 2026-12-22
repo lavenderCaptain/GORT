@@ -868,6 +868,7 @@ struct VolumesListView: View {
     @State private var showAddForm = false
     @State private var confirmDeleteLUN: UInt8?
     @State private var renameTarget: ESALUNVolume?
+    @State private var chapTarget: ESALUNVolume?
 
     var body: some View {
         ScrollView {
@@ -907,6 +908,7 @@ struct VolumesListView: View {
                             snapshot: snapshot,
                             store: store,
                             volume: vol,
+                            onConfigureCHAP: { chapTarget = vol },
                             onRename: { renameTarget = vol },
                             onDelete: { confirmDeleteLUN = vol.lunID }
                         )
@@ -917,7 +919,7 @@ struct VolumesListView: View {
             .frame(maxWidth: .infinity)
             .padding(22)
         }
-        .onAppear { confirmDeleteLUN = nil; renameTarget = nil }
+        .onAppear { confirmDeleteLUN = nil; renameTarget = nil; chapTarget = nil }
         .confirmationDialog(
             "Delete '\(targetVolumeName)'?",
             isPresented: Binding(
@@ -939,6 +941,9 @@ struct VolumesListView: View {
         }
         .sheet(item: $renameTarget) { vol in
             RenameVolumeSheet(initialName: vol.name, lunID: vol.lunID, store: store)
+        }
+        .sheet(item: $chapTarget) { vol in
+            CHAPConfigSheet(volume: vol, store: store)
         }
     }
 
@@ -976,6 +981,7 @@ struct VolumeCard: View {
     let snapshot: GortSnapshot
     let store: GortMonitorStore
     let volume: ESALUNVolume
+    let onConfigureCHAP: () -> Void
     let onRename: () -> Void
     let onDelete: () -> Void
 
@@ -988,12 +994,12 @@ struct VolumeCard: View {
 
     private var activePortals: [String] {
         var ips: [String] = []
-        let saved = store.savedHostAddress.trimmingCharacters(in: .whitespacesAndNewlines)
+        let active = store.activeHostAddress
         let nicIPs = snapshot.networkInterfaces
             .map { $0.ipAddress.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty && $0 != "0.0.0.0" }
-        if !saved.isEmpty && nicIPs.contains(saved) {
-            ips.append(saved)
+        if !active.isEmpty && nicIPs.contains(active) {
+            ips.append(active)
         }
         for ip in nicIPs where !ips.contains(ip) {
             ips.append(ip)
@@ -1024,6 +1030,16 @@ struct VolumeCard: View {
                 }
 
                 Spacer()
+
+                if volume.chapEnabled {
+                    Label("CHAP", systemImage: "key.fill")
+                        .font(.caption.weight(.medium))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(Color.green.opacity(0.14), in: Capsule())
+                        .foregroundStyle(.green)
+                        .help("Per-LUN iSCSI CHAP authentication is enabled (TCP 3260)")
+                }
 
                 Menu {
                     Button {
@@ -1109,6 +1125,7 @@ struct VolumeCard: View {
                 Spacer()
 
                 HStack(spacing: 8) {
+                    Button(volume.chapEnabled ? "CHAP…" : "Set CHAP…", action: onConfigureCHAP)
                     Button("Rename…", action: onRename)
                     Button("Delete…", role: .destructive, action: onDelete)
                 }
@@ -1295,6 +1312,156 @@ struct RenameVolumeSheet: View {
         }
         .padding(24)
         .frame(width: 400)
+    }
+}
+
+struct CHAPConfigSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    let volume: ESALUNVolume
+    let store: GortMonitorStore
+
+    @State private var secret = ""
+    @State private var confirmSecret = ""
+    @State private var revealSecret = false
+    @State private var isSubmitting = false
+    @State private var errorMessage: String?
+
+    private var secretUTF8Count: Int { secret.utf8.count }
+    private var isOverLimit: Bool { secretUTF8Count > ESAModePageCodec.maxCHAPSecretUTF8Bytes }
+    private var secretsMatch: Bool { secret == confirmSecret }
+    private var canSave: Bool {
+        !isSubmitting && !store.isReadOnlyLocked && secretUTF8Count > 0 && !isOverLimit && secretsMatch
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            HStack(alignment: .firstTextBaseline) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("iSCSI CHAP Authentication (LUN \(volume.lunID))")
+                        .font(.title3.weight(.semibold))
+                    Text(volume.name.isEmpty ? "LUN \(volume.lunID)" : volume.name)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Label(
+                    volume.chapEnabled ? "Enabled" : "Not Set",
+                    systemImage: volume.chapEnabled ? "key.fill" : "key"
+                )
+                .font(.caption.weight(.medium))
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3)
+                .background(
+                    (volume.chapEnabled ? Color.green : Color.secondary).opacity(0.14),
+                    in: Capsule()
+                )
+                .foregroundStyle(volume.chapEnabled ? .green : .secondary)
+            }
+
+            Text("Enforced per LUN by the B810i iSCSI target on TCP 3260. Configure the same secret in ATTO XtendSAN before reconnecting this volume.")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Text("CHAP Secret")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Text("\(secretUTF8Count)/\(ESAModePageCodec.maxCHAPSecretUTF8Bytes) bytes")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(isOverLimit ? .red : .secondary)
+                    Button(revealSecret ? "Hide" : "Show") {
+                        revealSecret.toggle()
+                    }
+                    .buttonStyle(.borderless)
+                    .font(.caption)
+                }
+
+                Group {
+                    if revealSecret {
+                        TextField("1–16 UTF-8 bytes", text: $secret)
+                    } else {
+                        SecureField("1–16 UTF-8 bytes", text: $secret)
+                    }
+                }
+                .textFieldStyle(.roundedBorder)
+
+                Group {
+                    if revealSecret {
+                        TextField("Confirm CHAP Secret", text: $confirmSecret)
+                    } else {
+                        SecureField("Confirm CHAP Secret", text: $confirmSecret)
+                    }
+                }
+                .textFieldStyle(.roundedBorder)
+
+                if isOverLimit {
+                    Text("Firmware caps CHAP secrets at \(ESAModePageCodec.maxCHAPSecretUTF8Bytes) UTF-8 bytes.")
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                } else if !confirmSecret.isEmpty && !secretsMatch {
+                    Text("Secrets do not match.")
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                }
+            }
+
+            if let errorMessage {
+                Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
+                    .font(.caption)
+                    .foregroundStyle(.red)
+            }
+
+            HStack {
+                Button("Cancel", role: .cancel) { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+                    .disabled(isSubmitting)
+
+                if volume.chapEnabled {
+                    Button("Disable CHAP", role: .destructive) {
+                        isSubmitting = true
+                        errorMessage = nil
+                        Task {
+                            let ok = await store.setCHAP(lunID: volume.lunID, secret: "")
+                            isSubmitting = false
+                            if ok {
+                                dismiss()
+                            } else {
+                                errorMessage = store.lastError ?? "Failed to disable CHAP."
+                            }
+                        }
+                    }
+                    .disabled(isSubmitting || store.isReadOnlyLocked)
+                }
+
+                Spacer()
+
+                if isSubmitting {
+                    ProgressView().controlSize(.small)
+                }
+
+                Button(volume.chapEnabled ? "Update Secret" : "Enable CHAP") {
+                    isSubmitting = true
+                    errorMessage = nil
+                    let newSecret = secret
+                    Task {
+                        let ok = await store.setCHAP(lunID: volume.lunID, secret: newSecret)
+                        isSubmitting = false
+                        if ok {
+                            dismiss()
+                        } else {
+                            errorMessage = store.lastError ?? "Failed to update CHAP secret."
+                        }
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .keyboardShortcut(.defaultAction)
+                .disabled(!canSave)
+            }
+        }
+        .padding(24)
+        .frame(width: 460)
     }
 }
 

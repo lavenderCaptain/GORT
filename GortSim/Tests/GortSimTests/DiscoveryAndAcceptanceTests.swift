@@ -3,7 +3,7 @@
 //  GortSimTests
 //
 //  1. DiscoveryBuilder must reproduce the live unit's 310-byte packet
-//     byte-for-byte (capture: b810i-analysis-handoff/captures/real_192.168.2.3.bin,
+//     byte-for-byte (capture: analysis/captures/real_192.168.2.3.bin,
 //     B810i fw 2.0.1, serial DRA184801C00172, 2026-11-27).
 //
 //  2. The full GortSession.pollSnapshot fetch sequence (login + every

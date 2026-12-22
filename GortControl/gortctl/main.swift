@@ -18,6 +18,7 @@ let args = Array(CommandLine.arguments.dropFirst())
 
 var subcommand = "status"
 var targetHost: String?
+var targetPort: UInt16 = GortProtocol.managementPort
 var timeout: Double = 2.0
 var showHex = false
 var asJSON = false
@@ -31,11 +32,11 @@ func printUsage() {
     GORT Control CLI (gortctl)
 
     Usage:
-      gortctl [status] [--host <B810i-IP>] [--json] [--demo]
+      gortctl [status] [--host <B810i-IP>] [--port <TCP-Port>] [--json] [--demo]
                                                  Read-only status of a real B810i (discovered on the LAN); --demo = offline simulated B810i
       gortctl discover [--timeout <sec>] [--hex]
                                                  UDP 5002 DRINETTM broadcast scan
-      gortctl probe [--host <B810i-IP>] [--demo] [--pages 0x33,0x34,0x80] [--sysop 0x83] [--length 0x1000]
+      gortctl probe [--host <B810i-IP>] [--port <TCP-Port>] [--demo] [--pages 0x33,0x34,0x80] [--sysop 0x83] [--length 0x1000]
                                                  Raw Mode Sense capture of extended pages (0x33/0x34/0x80) with hex dump
                                                  and decoded fields, for byte-exact conformance pinning;
                                                  --sysop = raw data-in 0xea vendor sysop capture (e.g. 0x83 getLUNsInfoEx2)
@@ -56,6 +57,13 @@ while idx < args.count {
     case "--host", "-h":
         guard idx + 1 < args.count else { printUsage(); exit(2) }
         targetHost = args[idx + 1]
+        idx += 1
+    case "--port", "-p":
+        guard idx + 1 < args.count, let p = UInt16(args[idx + 1]), p > 0 else {
+            fputs("gortctl error: bad port\n", stderr)
+            exit(2)
+        }
+        targetPort = p
         idx += 1
     case "--timeout":
         guard idx + 1 < args.count, let t = Double(args[idx + 1]) else { printUsage(); exit(2) }
@@ -146,6 +154,7 @@ func jsonPayload(_ snap: GortSnapshot) -> Data {
                 "uniqueID": vol.uniqueID,
                 "maxCapacityBytes": vol.maxCapacityBytes,
                 "usedBytes": vol.usedCapacityBytes,
+                "chapEnabled": vol.chapEnabled,
                 "singleInitiator": vol.singleInitiator
             ]
         }
@@ -298,7 +307,7 @@ Task {
                     fputs("gortctl error: probe needs --host <B810i-IP> (or --demo).\n", stderr)
                     exit(2)
                 }
-                let t = GortTCPTransport(host: host, port: GortProtocol.managementPort, readOnlyLocked: true)
+                let t = GortTCPTransport(host: host, port: targetPort, readOnlyLocked: true)
                 try await t.connect()
                 client = GortClient(transport: t)
             }
@@ -393,8 +402,8 @@ Task {
 
             var found: (GortSnapshot, String)?
             for c in candidates.prefix(3) {
-                fputs("  probing \(c) (TCP 5001, read-only)...\n", stderr)
-                if let s = try? await GortDiscovery.probeHost(c) {
+                fputs("  probing \(c) (TCP \(targetPort), read-only)...\n", stderr)
+                if let s = try? await GortDiscovery.probeHost(c, port: targetPort) {
                     found = (s, c)
                     break
                 }
@@ -407,8 +416,10 @@ Task {
                 exit(1)
             }
             snap = s
-            // Remember the host that worked so a bare `gortctl status` succeeds next time.
-            UserDefaults.standard.set(host, forKey: "gort.savedHostAddress")
+            // Remember non-loopback standard-port hosts so bare `gortctl status` succeeds next time.
+            if targetPort == GortProtocol.managementPort && host != "127.0.0.1" {
+                UserDefaults.standard.set(host, forKey: "gort.savedHostAddress")
+            }
         }
 
         if asJSON {
@@ -433,7 +444,9 @@ Task {
         for vol in snap.volumes {
             let cap = vol.maxCapacityBytes == 0 ? "thin (no fixed max)" : "\(GortFormat.exactTerabytes(vol.maxCapacityBytes)) max"
             let name = vol.name.isEmpty ? "" : "  \"\(vol.name)\""
-            print("  LUN \(vol.lunID) (ID \(vol.uniqueID))\(name): \(cap)")
+            let chapTag = vol.chapEnabled ? " [CHAP]" : ""
+            let accessTag = vol.singleInitiator ? "" : " [Multi-Host]"
+            print("  LUN \(vol.lunID) (ID \(vol.uniqueID))\(name): \(cap)\(chapTag)\(accessTag)")
         }
 
         if let info = snap.systemInfo {

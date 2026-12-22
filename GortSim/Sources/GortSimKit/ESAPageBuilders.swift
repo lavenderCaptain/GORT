@@ -314,20 +314,24 @@ extension CdbDispatcher {
         p[0] = ESACDB.modePageCode
         p[1] = 0x32
         Wire.putBE16(&p, 2, UInt16(total - 4))
-        let activeIPs = s.localIPs.filter { !$0.isEmpty && $0 != "0.0.0.0" }
-        Wire.putBE32(&p, 4, UInt32(min(4, max(1, activeIPs.count))))
+        let activeCount = s.networkPorts.prefix(4).filter { !$0.ipAddress.isEmpty && $0.ipAddress != "0.0.0.0" }.count
+        Wire.putBE32(&p, 4, UInt32(min(4, max(1, activeCount))))
         for idx in 0..<4 {
             let base = 0x08 + idx * 0x50
-            let ip = idx < s.localIPs.count ? s.localIPs[idx] : "0.0.0.0"
-            let active = ip != "0.0.0.0" && !ip.isEmpty
+            guard idx < s.networkPorts.count else { continue }
+            let port = s.networkPorts[idx]
+            let active = port.ipAddress != "0.0.0.0" && !port.ipAddress.isEmpty
             Wire.putBE32(&p, base + 0x00, active ? 3 : 0)
             Wire.putBE32(&p, base + 0x04, active ? UInt32(idx + 1) : 0)
-            if let o = ipv4Octets(ip) { p.replaceSubrange((base + 0x08)..<(base + 0x0c), with: o) }
-            if active, let m = ipv4Octets(s.subnetMask) { p.replaceSubrange((base + 0x0c)..<(base + 0x10), with: m) }
-            if active, let g = ipv4Octets(s.gateway) { p.replaceSubrange((base + 0x10)..<(base + 0x14), with: g) }
-            Wire.putBE32(&p, base + 0x1c, active ? UInt32(s.mtu) : 0)
-            let label = active ? "iSCSI Port \(idx + 1)" : ""
-            p.replaceSubrange((base + 0x20)..<(base + 0x20 + label.utf8.count), with: Array(label.utf8))
+            if let o = ipv4Octets(port.ipAddress) { p.replaceSubrange((base + 0x08)..<(base + 0x0c), with: o) }
+            if active, let m = ipv4Octets(port.subnetMask) { p.replaceSubrange((base + 0x0c)..<(base + 0x10), with: m) }
+            if active, let g = ipv4Octets(port.gateway) { p.replaceSubrange((base + 0x10)..<(base + 0x14), with: g) }
+            Wire.putBE32(&p, base + 0x1c, active ? UInt32(port.mtu) : 0)
+            let labelText = active ? (port.label.isEmpty ? "iSCSI Port \(idx + 1)" : port.label) : ""
+            let labelBytes = Array(labelText.utf8.prefix(0x1f))
+            if !labelBytes.isEmpty {
+                p.replaceSubrange((base + 0x20)..<(base + 0x20 + labelBytes.count), with: labelBytes)
+            }
         }
         return p
     }
@@ -424,7 +428,7 @@ extension CdbDispatcher {
     // 0x83 sysop payload — `getLUNsInfoEx2` (CDB[4] = start LUN, CDB[9] = version selector).
     // CDB[9] == 0 -> version 1 (`0xe0` IQN only per initiator), CDB[9] != 0 -> version 2 (`0xe0` IQN + 4B IP).
     // IQN lives at `+0x05..<+0x86` (0x81B), UTF-16LE name lives at `+0x86..<+0x106`,
-    // `rec[0x107]` = min(4, initiators.count), `rec[0x108]` bit 2 (`0x04`) = `initiators.count > 4`, bit 1 (`0x02`) = formatted.
+    // `rec[0x107]` = min(4, initiators.count), `rec[0x108]` bit 0 (`0x01`) = CHAP enabled, bit 1 (`0x02`) = singleInitiator, bit 2 (`0x04`) = `initiators.count > 4`.
     static func buildLUNInfoEx2(state: SimDeviceState, start: UInt8 = 0, versionSelector: UInt8 = 1) -> [UInt8] {
         let eligible = state.volumes.filter { $0.lunID >= start }
         let slice = Array(eligible.prefix(4))
@@ -445,7 +449,10 @@ extension CdbDispatcher {
             let allInits = state.activeInitiators[v.lunID] ?? []
             let inits = Array(allInits.prefix(4))
             rec[0x107] = UInt8(inits.count)
-            rec[0x108] = (allInits.count > 4 ? 0x04 : 0x00) | (state.diskPackFormatted ? 0x02 : 0x00)
+            let chapBit: UInt8 = (state.perLunChapSecrets[v.lunID]?.isEmpty == false) ? 0x01 : 0x00
+            let singleBit: UInt8 = v.singleInitiator ? 0x02 : 0x00
+            let extraBit: UInt8 = allInits.count > 4 ? 0x04 : 0x00
+            rec[0x108] = chapBit | singleBit | extraBit
             Wire.putBE64(&rec, 0x109, v.maxCapacityBytes)
             Wire.putBE64(&rec, 0x111, v.usedCapacityBytes)
             rec[0x11c] = 0x40

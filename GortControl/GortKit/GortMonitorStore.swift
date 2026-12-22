@@ -784,6 +784,23 @@ public final class GortMonitorStore {
         mode != .unconnected
     }
 
+    /// The IP/hostname of the currently active `.liveHost` session (`""` when
+    /// unconnected or running an in-memory `.simulated` scenario).
+    public var activeHostAddress: String {
+        if case let .liveHost(host, _) = mode {
+            return host.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return ""
+    }
+
+    /// The TCP management port of the currently active `.liveHost` session, if any.
+    public var activePort: UInt16? {
+        if case let .liveHost(_, port) = mode {
+            return port
+        }
+        return nil
+    }
+
     public var currentScenario: SimulatedB810iTransport.Scenario {
         if case let .simulated(sc) = mode { return sc }
         return .healthy
@@ -811,7 +828,8 @@ public final class GortMonitorStore {
     /// / loopback aliases by serial number.
     private func mergeDiscovered(_ incoming: [GortDiscovery.DiscoveryHit]) {
         guard !incoming.isEmpty else { return }
-        let preferred = savedHostAddress.trimmingCharacters(in: .whitespacesAndNewlines)
+        let active = activeHostAddress
+        let preferred = active.isEmpty ? savedHostAddress.trimmingCharacters(in: .whitespacesAndNewlines) : active
         let updated = GortDiscovery.consolidateHits(discovered + incoming, preferredHost: preferred)
         if updated != discovered {
             discovered = updated
@@ -835,7 +853,8 @@ public final class GortMonitorStore {
                 )
             )
         }
-        let preferred = savedHostAddress.trimmingCharacters(in: .whitespacesAndNewlines)
+        let active = activeHostAddress
+        let preferred = active.isEmpty ? savedHostAddress.trimmingCharacters(in: .whitespacesAndNewlines) : active
         discovered = GortDiscovery.consolidateHits(combined, preferredHost: preferred)
     }
 
@@ -888,7 +907,13 @@ public final class GortMonitorStore {
         log("Connecting to \(trimmed):\(port) (Read-Only Safe Mode ON)…", severity: .healthy)
         await refreshNow()
         if let snap = snapshot {
-            if savedHostAddress != trimmed { savedHostAddress = trimmed }
+            if port == GortProtocol.managementPort,
+               trimmed != "127.0.0.1",
+               trimmed != "localhost",
+               !GortDiscovery.isSimulatorSerial(snap.serialNumber),
+               savedHostAddress != trimmed {
+                savedHostAddress = trimmed
+            }
             mergeDiscovered([
                 GortDiscovery.DiscoveryHit(
                     sourceAddress: trimmed,
@@ -921,7 +946,8 @@ public final class GortMonitorStore {
     /// (from dual-NIC discovery hits and mode page `0x32` network interfaces).
     public var connectedAlternateAddresses: [String] {
         guard isConnected, !isSimulated else { return [] }
-        let active = savedHostAddress.trimmingCharacters(in: .whitespacesAndNewlines)
+        let active = activeHostAddress
+        guard !active.isEmpty else { return [] }
         let serial = snapshot?.serialNumber ?? ""
         var extras: [String] = []
         if let hit = discovered.first(where: {
@@ -1256,6 +1282,10 @@ public final class GortMonitorStore {
         lastError = nil
         do {
             try await client.restartArray()
+            if let liveTransport {
+                await liveTransport.disconnect()
+                try? await Task.sleep(for: .milliseconds(150))
+            }
             log("Sent Restart command to array", severity: .warning)
             await refreshNow()
             return true
@@ -1411,6 +1441,29 @@ public final class GortMonitorStore {
         do {
             try await client.setSingleInitiator(lunID: lunID, enforce: enforce)
             log("LUN \(lunID) access set to \(enforce ? "Single Initiator" : "Multi-Host")", severity: .healthy)
+            await refreshNow()
+            return true
+        } catch {
+            lastError = error.localizedDescription
+            log(error.localizedDescription, severity: .warning)
+            return false
+        }
+    }
+
+    /// Configures or disables per-LUN iSCSI CHAP authentication (`0x55 0x0a`).
+    /// Pass an empty string for `secret` to disable CHAP on that LUN.
+    @discardableResult
+    public func setCHAP(lunID: UInt8, secret: String) async -> Bool {
+        guard let client else { return false }
+        lastError = nil
+        do {
+            try await client.setCHAP(lunID: lunID, secret: secret)
+            log(
+                secret.isEmpty
+                    ? "Disabled CHAP authentication on LUN \(lunID)"
+                    : "Enabled CHAP authentication on LUN \(lunID)",
+                severity: .healthy
+            )
             await refreshNow()
             return true
         } catch {

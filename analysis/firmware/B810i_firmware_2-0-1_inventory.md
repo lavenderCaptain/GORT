@@ -121,7 +121,7 @@ C++-exception-heavy functions to need cleanup.)
 
 | Level | What | Feasibility after this inventory |
 |---|---|---|
-| 1. Protocol simulator server | Standalone stateful TCP 5001 GORTMGMT + UDP 5002 DRINETTM server in Swift (reuse DroboKit codecs + `SimulatedB810iTransport` state), scenario + fault-injection modes (hang pages, event-log cursor, truncation, slow responses) | **High** — codecs and framing already reverse-engineered host-side; pin behavior with read-only golden captures from the live unit + `iscsiTgt` decompilation for quirks |
+| 1. Protocol simulator server | Standalone stateful TCP 5001 GORTMGMT + UDP 5002 DRINETTM server in Swift (reuse GortKit codecs + `SimulatedB810iTransport` state), scenario + fault-injection modes (hang pages, event-log cursor, truncation, slow responses) | **High** — codecs and framing already reverse-engineered host-side; pin behavior with read-only golden captures from the live unit + `iscsiTgt` decompilation for quirks |
 | 2. Firmware-derived spec | Ghidra the `iscsiTgt` C++ (EMPD/HB connection classes, mode-page handlers, network-property getters/setters) | **High** — spike proves symbols + analysis work; this answers: DHCP/DNS/bonding exposure, write persistence, restart-to-apply, 0x0a/0x0b hang mechanics |
 | 3. Emulate real firmware | QEMU system for Marvell SoC + VxWorks drivers, or qemu-arm user emulation of `iscsiTgt` | **Low ROI** — VxWorks board support is a custom-machine project (months). qemu-arm user-mode on `iscsiTgt` alone is conceivable later (it's plain glibc Linux) but it expects real block devices/ESA hardware ioctls; our own Level-1 server reusing its logic is safer and faster |
 
@@ -144,12 +144,12 @@ scope for the live unit entirely.
 2. Trace `getNetworkProperty` / network setters to the
    `/sbin/networking/*` scripts to map vendor Network Settings
    fields → on-device config files.
-3. Build the Level-1 simulator server (Swift, DroboKit-based) with
+3. Build the Level-1 simulator server (Swift, GortKit-based) with
    fault injection; add read-only golden-capture fixtures from the
    live unit.
 4. Point the original Drobo Dashboard + DDService64d at the
    simulator to resolve which network view the B810i loads and to
    cross-check our client byte-for-byte.
-5. Only then: redesign DroboControl's Network UI around the vendor
+5. Only then: redesign GortControl's Network UI around the vendor
    model (port-object editing, Apply/Revert staging, restart-required
    messaging, Reset to defaults), verified against the simulator.

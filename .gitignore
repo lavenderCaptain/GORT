@@ -55,9 +55,3 @@ analysis/kext_bin/
 analysis/firmware/*.zip
 analysis/firmware/*.tdf
 analysis/firmware/iscsiTgt
-
-# --- Handoff bundle binaries (firmware images; hashes in inventory docs) ---
-b810i-analysis-handoff/firmware/*.zip
-b810i-analysis-handoff/firmware/*.tdf
-b810i-analysis-handoff/firmware/iscsiTgt
-b810i-analysis-handoff/rootfs_extracted

@@ -832,14 +832,14 @@ public actor GortClient {
         }
 
         var lunInfoError: Error?
-        var volumes: [ESALUNVolume] = []
+        var legacyVolumes: [ESALUNVolume] = []
         do {
             let lunRaw = try await modeSense(subPage: .lunInfo, payloadSize: 0x135)
             do {
-                volumes = try ESAModePageCodec.parseLUNInfo(lunRaw)
+                legacyVolumes = try ESAModePageCodec.parseLUNInfo(lunRaw)
             } catch {
                 // Record the parse failure too: with `try?` here a malformed/short 0x04 page
-                // would silently yield `volumes == []` *without* setting an error, defeating
+                // would silently yield `legacyVolumes == []` *without* setting an error, defeating
                 // the cache guard below and letting one bad poll wipe the list.
                 lunInfoError = error
             }
@@ -847,31 +847,28 @@ public actor GortClient {
             lunInfoError = error
         }
 
-        if let ex2Vols, !ex2Vols.isEmpty {
-            // Merge the two sources per LUN. 0x83 (ex2) is AUTHORITATIVE for
-            // identity and capacities: on B810i fw 2.0.1 the 0x04 page's only
-            // non-empty record is slot 0, and it carries *pool aggregates*
-            // (max ≈ totalProtected, used ≈ usedProtected from 0x02) — stamping
-            // those onto ex2's LUN 0 made the first user volume claim the whole
-            // chassis (71.6 TB provisioned / 32.7 TB used). So: start from the
-            // ex2 record, fill only its zero/empty fields from the 0x04 entry,
-            // and never take used-capacity from 0x04 when ex2 served the LUN
-            // (ex2 used == 0 means "not reported", not "look at the pool page").
-            for v in ex2Vols {
-                if let idx = volumes.firstIndex(where: { $0.lunID == v.lunID }) {
-                    let legacy = volumes[idx]
-                    var merged = v
-                    if merged.maxCapacityBytes == 0 { merged.maxCapacityBytes = legacy.maxCapacityBytes }
-                    if merged.uniqueID == 0 { merged.uniqueID = legacy.uniqueID }
-                    if merged.name.isEmpty { merged.name = legacy.name }
-                    if merged.iSCSITargetName.isEmpty { merged.iSCSITargetName = legacy.iSCSITargetName }
-                    if merged.connectedInitiators.isEmpty { merged.connectedInitiators = legacy.connectedInitiators }
-                    volumes[idx] = merged
-                } else {
-                    volumes.append(v)
+        var volumes: [ESALUNVolume]
+        if let ex2Vols {
+            // 0x83 (getLUNsInfoEx2) is the authoritative LUN inventory on B810i fw 2.0.1.
+            // Never seed `volumes` with leftover 0x04 records not present in `ex2Vols`:
+            // 0x04 always emits a pool-aggregate dummy record at slot 0 (lunID=0, uniqueID=0,
+            // maxCapacity=totalProtected) whenever any volume exists, so retaining unmatched
+            // 0x04 records synthesizes a phantom "LUN 0" whenever real LUN 0 has been deleted.
+            volumes = ex2Vols.map { v in
+                guard let legacy = legacyVolumes.first(where: { $0.lunID == v.lunID }) else {
+                    return v
                 }
+                var merged = v
+                if merged.maxCapacityBytes == 0 { merged.maxCapacityBytes = legacy.maxCapacityBytes }
+                if merged.uniqueID == 0 { merged.uniqueID = legacy.uniqueID }
+                if merged.name.isEmpty { merged.name = legacy.name }
+                if merged.iSCSITargetName.isEmpty { merged.iSCSITargetName = legacy.iSCSITargetName }
+                if merged.connectedInitiators.isEmpty { merged.connectedInitiators = legacy.connectedInitiators }
+                return merged
             }
             volumes.sort { $0.lunID < $1.lunID }
+        } else {
+            volumes = legacyVolumes
         }
 
         // Guard against transient poll hiccups wiping out known volumes.
@@ -1213,6 +1210,7 @@ public actor GortClient {
             isDataIn: false
         )
         try await transport.dataOut(cdb: cdb, payload: Data([0x00]), operationName: "Restart Array")
+        await transport.disconnect()
     }
 
     public func formatAllVolumes() async throws {
@@ -1223,6 +1221,11 @@ public actor GortClient {
             isDataIn: false
         )
         try await transport.dataOut(cdb: cdb, payload: Data([0x00]), operationName: "Format Volumes")
+        cachedLUNInfoEx2 = nil
+        cachedVolumes = nil
+        consecutiveEmptyEx2Polls = 0
+        consecutiveEmptyVolumePolls = 0
+        await transport.disconnect()
     }
 
     public func setOptions(
@@ -1247,10 +1250,15 @@ public actor GortClient {
         spinDownMinutes: UInt16,
         current: ESAOptions2Page
     ) async throws {
-        // Dual-disk redundancy is bit 0 of FeatureStates (see ESAOptions2Page.dualDiskRedundancy).
-        let mask: UInt64 = dualDiskRedundancy
+        // Bit 0 (0x1) = dual-disk redundancy; bit 1 (0x2) = spin-down enabled.
+        var mask: UInt64 = dualDiskRedundancy
             ? (current.featureStatesMask | 0x1)
             : (current.featureStatesMask & ~0x1)
+        if spinDownMinutes > 0 {
+            mask |= 0x2
+        } else {
+            mask &= ~0x2
+        }
         let page = ESAModePageCodec.generateOptions2(
             featureStatesMask: mask,
             spinDownDelayMinutes: spinDownMinutes,
@@ -1298,6 +1306,23 @@ public actor GortClient {
         try await transport.dataOut(cdb: cdb, payload: page, operationName: enforce ? "Enforce Single Initiator" : "Allow Multi-Host")
     }
 
+    /// Configures or clears per-LUN iSCSI CHAP authentication (`0x55 0x0a ESASetCHAP`).
+    /// Passing an empty `secret` disables CHAP on the target LUN.
+    public func setCHAP(lunID: UInt8, secret: String) async throws {
+        guard secret.utf8.count <= ESAModePageCodec.maxCHAPSecretUTF8Bytes else {
+            throw ESAError.invalidArgument(
+                "CHAP secret must be at most \(ESAModePageCodec.maxCHAPSecretUTF8Bytes) UTF-8 bytes."
+            )
+        }
+        let page = ESAModePageCodec.generateSetCHAP(lunID: lunID, secret: secret)
+        let cdb = ESACDB.modeSelect10(subPage: ESASubPage.setCHAP.rawValue, payloadLength: UInt16(page.count))
+        try await transport.dataOut(
+            cdb: cdb,
+            payload: page,
+            operationName: secret.isEmpty ? "Disable LUN CHAP" : "Set LUN CHAP Secret"
+        )
+    }
+
     /// OEM sysop 0x0f — `ESASCSISession::resizeLUNS` (DDService64d @ 0x1000a7f78):
     /// a **global** LUN repartition. The 4-byte Data-Out payload is the new
     /// uniform LUN size in **TiB (2^40 bytes)** as BE32 — the same unit the OEM
@@ -1322,6 +1347,11 @@ public actor GortClient {
             isDataIn: false
         )
         try await transport.dataOut(cdb: cdb, payload: Data(payload), operationName: "Resize LUNs")
+        cachedLUNInfoEx2 = nil
+        cachedVolumes = nil
+        consecutiveEmptyEx2Polls = 0
+        consecutiveEmptyVolumePolls = 0
+        await transport.disconnect()
     }
 
     // MARK: - Volume (LUN) Management
@@ -1434,6 +1464,12 @@ public actor GortClient {
             isDataIn: false
         )
         try await transport.dataOut(cdb: cdb, payload: Data(payload), operationName: "Delete Volume")
+        cachedLUNInfoEx2?.removeAll { $0.lunID == lunID }
+        cachedVolumes?.removeAll { $0.lunID == lunID }
+        if cachedVolumes?.isEmpty == true {
+            cachedVolumes = nil
+            cachedLUNInfoEx2 = nil
+        }
     }
 
     private func currentSerialPrefix() async -> String {
@@ -1612,7 +1648,7 @@ public actor GortTCPTransport: GortTransport {
                 try await sendAll(req, on: conn)
                 trace("dataIn: request sent, waiting for response header")
                 let rawHdr = try await receiveExact(GortProtocol.headerSize, on: conn)
-                trace("dataIn: got response header status=\(rawHdr.count >= 11 ? String(format: "%02x", rawHdr[10]) : "?")")
+                trace("dataIn: got response header status=\(rawHdr.count >= 12 ? String(format: "%02x", rawHdr[8] == 0x83 ? rawHdr[11] : rawHdr[10]) : "?")")
                 let hdr = try GortProtocol.parseResponseHeader(rawHdr)
                 var sense: [UInt8] = []
                 if hdr.senseLength > 0 {
@@ -1780,11 +1816,37 @@ public actor SimulatedB810iTransport: GortTransport {
     public private(set) var dualDiskRedundancy: Bool = true
     public private(set) var spinDownMinutes: UInt16 = 0
 
-    // Network (0x32 only on FW 2.0.1)
-    public private(set) var localIPs: [String] = ["192.168.10.42", "192.168.11.42"]
-    public private(set) var subnetMask: String = "255.255.255.0"
-    public private(set) var gateway: String = "192.168.10.1"
-    public private(set) var mtu: UInt16 = 9000
+    // Network (0x32 only on FW 2.0.1) — independent 2-port config
+    public struct SimPortConfig: Equatable, Sendable {
+        public var ipAddress: String
+        public var subnetMask: String
+        public var gateway: String
+        public var mtu: UInt16
+        public var label: String
+
+        public init(ipAddress: String, subnetMask: String, gateway: String, mtu: UInt16, label: String) {
+            self.ipAddress = ipAddress
+            self.subnetMask = subnetMask
+            self.gateway = gateway
+            self.mtu = mtu
+            self.label = label
+        }
+    }
+
+    public private(set) var networkPorts: [SimPortConfig] = [
+        SimPortConfig(ipAddress: "192.168.10.42", subnetMask: "255.255.255.0", gateway: "192.168.10.1", mtu: 9000, label: "Port 1 (iSCSI / Mgmt)"),
+        SimPortConfig(ipAddress: "192.168.11.42", subnetMask: "255.255.255.0", gateway: "0.0.0.0", mtu: 9000, label: "Port 2 (iSCSI Data)")
+    ]
+    public var localIPs: [String] { networkPorts.map(\.ipAddress) }
+    public var subnetMask: String {
+        networkPorts.first(where: { !$0.ipAddress.isEmpty && $0.ipAddress != "0.0.0.0" })?.subnetMask ?? "255.255.255.0"
+    }
+    public var gateway: String {
+        networkPorts.first(where: { !$0.ipAddress.isEmpty && $0.ipAddress != "0.0.0.0" })?.gateway ?? "0.0.0.0"
+    }
+    public var mtu: UInt16 {
+        networkPorts.first(where: { !$0.ipAddress.isEmpty && $0.ipAddress != "0.0.0.0" })?.mtu ?? 1500
+    }
 
     // iSCSI Admin / CHAP
     public private(set) var perLunChapSecrets: [UInt8: String] = [:]
@@ -1807,6 +1869,10 @@ public actor SimulatedB810iTransport: GortTransport {
 
     public func setScenario(_ scenario: Scenario) {
         self.scenario = scenario
+    }
+
+    public func wakeFromStandby() {
+        self.inStandby = false
     }
 
     public func connect() async throws {}
@@ -1859,7 +1925,9 @@ public actor SimulatedB810iTransport: GortTransport {
                             iqn: "iqn.2026-11.com.gortcontrol:b810i.sim.lun\($0.lunID)",
                             name: $0.name,
                             maxBytes: $0.maxBytes,
-                            usedBytes: $0.usedBytes > 0 ? $0.usedBytes : nil
+                            usedBytes: $0.usedBytes > 0 ? $0.usedBytes : nil,
+                            chapEnabled: !(perLunChapSecrets[$0.lunID]?.isEmpty ?? true),
+                            singleInitiator: $0.singleInitiator
                         )
                     },
                     version: version,
@@ -1937,9 +2005,10 @@ public actor SimulatedB810iTransport: GortTransport {
                     deviceName = parsed.name
                 }
 
-            case 0x0a: // setCHAP — requires diskPackFormatted; slice[5] is lunID
+            case 0x0a: // setCHAP — requires diskPackFormatted + valid LUN; slice[5] is lunID
                 guard diskPackFormatted,
-                      let parsed = try? ESAModePageCodec.parseSetCHAP(Data(slice)) else {
+                      let parsed = try? ESAModePageCodec.parseSetCHAP(Data(slice)),
+                      volumes.contains(where: { $0.lunID == parsed.flag }) else {
                     throw ESAError.gortStatusError(status: 2, sense: Self.senseInvalidCDBField)
                 }
                 if parsed.secret.isEmpty {
@@ -2029,17 +2098,38 @@ public actor SimulatedB810iTransport: GortTransport {
                 let spinEnabled = (parsed.featureStatesMask & 0x2) != 0
                 spinDownMinutes = spinEnabled ? parsed.spinDownDelayMinutes : 0
 
-            case 0x32: // networkInterfaces — authoritative network config path
+            case 0x32: // networkInterfaces — authoritative per-port network config path
                 guard let nets = try? ESAModePageCodec.parseNetworkInterfaces(Data(slice)) else {
                     throw ESAError.gortStatusError(status: 2, sense: Self.senseInvalidCDBField)
                 }
-                let active = nets.filter { $0.ipAddress != "0.0.0.0" }
-                if !active.isEmpty {
-                    localIPs = active.prefix(2).map(\.ipAddress)
-                    if active[0].subnetMask != "0.0.0.0" { subnetMask = active[0].subnetMask }
-                    if active[0].gateway != "0.0.0.0" { gateway = active[0].gateway }
-                    let clampedMTU = min(9000, max(1500, Int(active[0].mtu)))
-                    mtu = UInt16(clampedMTU)
+                let active = nets.prefix(2).filter { !$0.ipAddress.isEmpty && $0.ipAddress != "0.0.0.0" }
+                guard !active.isEmpty else {
+                    throw ESAError.gortStatusError(status: 2, sense: Self.senseInvalidCDBField)
+                }
+                for idx in 0..<2 where idx < nets.count {
+                    let nic = nets[idx]
+                    let ip = nic.ipAddress.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if ip.isEmpty || ip == "0.0.0.0" {
+                        networkPorts[idx] = SimPortConfig(
+                            ipAddress: "0.0.0.0",
+                            subnetMask: "0.0.0.0",
+                            gateway: "0.0.0.0",
+                            mtu: 0,
+                            label: ""
+                        )
+                    } else {
+                        guard Self.ipv4Octets(ip) != nil else {
+                            throw ESAError.gortStatusError(status: 2, sense: Self.senseInvalidCDBField)
+                        }
+                        let prev = networkPorts[idx]
+                        let mask = (nic.subnetMask != "0.0.0.0" && Self.ipv4Octets(nic.subnetMask) != nil)
+                            ? nic.subnetMask
+                            : (prev.subnetMask == "0.0.0.0" ? "255.255.255.0" : prev.subnetMask)
+                        let gw = Self.ipv4Octets(nic.gateway) != nil ? nic.gateway : prev.gateway
+                        let clampedMTU = UInt16(min(9000, max(1500, Int(nic.mtu))))
+                        let lbl = nic.macOrName.isEmpty ? "Port \(idx + 1)" : nic.macOrName
+                        networkPorts[idx] = SimPortConfig(ipAddress: ip, subnetMask: mask, gateway: gw, mtu: clampedMTU, label: lbl)
+                    }
                 }
 
             default:
@@ -2079,10 +2169,10 @@ public actor SimulatedB810iTransport: GortTransport {
                 gmtOffsetMinutes = 0
                 volumes.removeAll()
                 diskPackFormatted = false
-                localIPs = ["192.168.10.42", "192.168.11.42"]
-                subnetMask = "255.255.255.0"
-                gateway = "192.168.10.1"
-                mtu = 1500
+                networkPorts = [
+                    SimPortConfig(ipAddress: "192.168.10.42", subnetMask: "255.255.255.0", gateway: "192.168.10.1", mtu: 1500, label: "Port 1 (iSCSI / Mgmt)"),
+                    SimPortConfig(ipAddress: "192.168.11.42", subnetMask: "255.255.255.0", gateway: "0.0.0.0", mtu: 1500, label: "Port 2 (iSCSI Data)")
+                ]
                 dualDiskRedundancy = false
                 spinDownMinutes = 30
                 yellowThresholdPercent = 85
@@ -2307,7 +2397,7 @@ public actor SimulatedB810iTransport: GortTransport {
         case 0x09: // statusInfo
             var b = [UInt8](repeating: 0, count: 0x18)
             b[0] = 0x7a; b[1] = 0x09; Wire.putBE16(&b, 2, 0x14)
-            let flags: ESAStatusFlags
+            var flags: ESAStatusFlags
             let relayout: UInt32
             switch scenario {
             case .healthy:
@@ -2318,6 +2408,14 @@ public actor SimulatedB810iTransport: GortTransport {
                 flags = [.yellowCapacityExceeded]; relayout = 0
             case .driveFailedCritical:
                 flags = [.badDisk]; relayout = 0
+            }
+            if diskPackFormatted && totalProt > 0 {
+                let pct = Double(usedProt) * 100.0 / Double(totalProt)
+                if redThresholdPercent > 0 && pct >= Double(redThresholdPercent) {
+                    flags.insert(.redCapacityExceeded)
+                } else if yellowThresholdPercent > 0 && pct >= Double(yellowThresholdPercent) {
+                    flags.insert(.yellowCapacityExceeded)
+                }
             }
             Wire.putBE32(&b, 4, flags.rawValue)
             Wire.putBE32(&b, 8, relayout)
@@ -2466,17 +2564,17 @@ public actor SimulatedB810iTransport: GortTransport {
             return Array(ESAModePageCodec.generateLUNMapping(lunID: vol.lunID, index: vol.uniqueID, name: ""))
 
         case 0x32: // networkInterfaces
-            let labels = ["Port 1 (iSCSI / Mgmt)", "Port 2 (iSCSI Data)"]
+            let defaultLabels = ["Port 1 (iSCSI / Mgmt)", "Port 2 (iSCSI Data)"]
             let infos: [ESANetworkInterfaceInfo] = (0..<2).map { idx in
-                let ip = idx < localIPs.count ? localIPs[idx] : "0.0.0.0"
-                let active = !ip.isEmpty && ip != "0.0.0.0"
+                let port = networkPorts[idx]
+                let active = !port.ipAddress.isEmpty && port.ipAddress != "0.0.0.0"
                 return ESANetworkInterfaceInfo(
                     id: idx,
-                    ipAddress: ip,
-                    subnetMask: active ? subnetMask : "0.0.0.0",
-                    gateway: active && idx == 0 ? gateway : "0.0.0.0",
-                    mtu: active ? UInt32(mtu) : 0,
-                    macOrName: active ? labels[idx] : ""
+                    ipAddress: active ? port.ipAddress : "0.0.0.0",
+                    subnetMask: active ? port.subnetMask : "0.0.0.0",
+                    gateway: active ? port.gateway : "0.0.0.0",
+                    mtu: active ? UInt32(port.mtu) : 0,
+                    macOrName: active ? (port.label.isEmpty ? defaultLabels[idx] : port.label) : ""
                 )
             }
             return Array(ESAModePageCodec.generateNetworkInterfaces(infos))
@@ -2503,7 +2601,7 @@ public actor SimulatedB810iTransport: GortTransport {
             var b = [UInt8](repeating: 0, count: 0x55)
             b[0] = 0x7a; b[1] = 0x38; b[2] = 0x00; b[3] = 0x51
             b[4] = 0x55; b[6] = 0x01; b[8] = 0x01
-            if !localIPs.isEmpty { b[0x4e] = 0x02 }
+            if networkPorts.contains(where: { !$0.ipAddress.isEmpty && $0.ipAddress != "0.0.0.0" }) { b[0x4e] = 0x02 }
             return b
 
         case 0x82: // kernelInterface no-op

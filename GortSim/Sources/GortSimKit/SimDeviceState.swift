@@ -132,6 +132,28 @@ public struct SimInitiatorSession: Equatable, Sendable, Hashable {
     }
 }
 
+public struct SimNetworkPort: Equatable, Sendable, Codable {
+    public var ipAddress: String
+    public var subnetMask: String
+    public var gateway: String
+    public var mtu: UInt16
+    public var label: String
+
+    public init(
+        ipAddress: String = "0.0.0.0",
+        subnetMask: String = "255.255.255.0",
+        gateway: String = "0.0.0.0",
+        mtu: UInt16 = 1500,
+        label: String = ""
+    ) {
+        self.ipAddress = ipAddress
+        self.subnetMask = subnetMask
+        self.gateway = gateway
+        self.mtu = mtu
+        self.label = label
+    }
+}
+
 public struct SimDeviceState: Equatable, Sendable, Codable {
 
     // Identity
@@ -144,11 +166,38 @@ public struct SimDeviceState: Equatable, Sendable, Codable {
     public var bootDate: Date? = nil
     public var uptimeBaseSeconds: UInt32 = 59_331
 
-    // Topology
-    public var localIPs: [String] = ["192.168.2.3", "192.168.2.4"]
-    public var subnetMask: String = "255.255.255.0"
-    public var gateway: String = "192.168.2.1"
-    public var mtu: UInt16 = 1500
+    // Topology — per-port configs (2 physical Ethernet ports on B810i).
+    // `init()` keeps 192.168.2.3/.4 strictly for live-capture unit test parity;
+    // `simulatorPreset()` & `factoryReset()` use isolated RFC1918 test-net IPs.
+    public var networkPorts: [SimNetworkPort] = [
+        SimNetworkPort(ipAddress: "192.168.2.3", subnetMask: "255.255.255.0", gateway: "192.168.2.1", mtu: 1500, label: "iSCSI Port 1"),
+        SimNetworkPort(ipAddress: "192.168.2.4", subnetMask: "255.255.255.0", gateway: "192.168.2.1", mtu: 1500, label: "iSCSI Port 2")
+    ]
+    public var localIPs: [String] {
+        get { networkPorts.map(\.ipAddress) }
+        set {
+            for idx in 0..<2 {
+                let ip = idx < newValue.count ? newValue[idx] : "0.0.0.0"
+                if idx < networkPorts.count {
+                    networkPorts[idx].ipAddress = ip
+                } else {
+                    networkPorts.append(SimNetworkPort(ipAddress: ip, subnetMask: "255.255.255.0", gateway: idx == 0 ? "192.168.10.1" : "0.0.0.0", mtu: 1500, label: "iSCSI Port \(idx + 1)"))
+                }
+            }
+        }
+    }
+    public var subnetMask: String {
+        get { networkPorts.first(where: { !$0.ipAddress.isEmpty && $0.ipAddress != "0.0.0.0" })?.subnetMask ?? networkPorts.first?.subnetMask ?? "255.255.255.0" }
+        set { for idx in networkPorts.indices { networkPorts[idx].subnetMask = newValue } }
+    }
+    public var gateway: String {
+        get { networkPorts.first(where: { !$0.ipAddress.isEmpty && $0.ipAddress != "0.0.0.0" })?.gateway ?? networkPorts.first?.gateway ?? "0.0.0.0" }
+        set { if !networkPorts.isEmpty { networkPorts[0].gateway = newValue } }
+    }
+    public var mtu: UInt16 {
+        get { networkPorts.first(where: { !$0.ipAddress.isEmpty && $0.ipAddress != "0.0.0.0" })?.mtu ?? networkPorts.first?.mtu ?? 1500 }
+        set { for idx in networkPorts.indices { networkPorts[idx].mtu = newValue } }
+    }
     public var maxSlotCount: Int = 8          // physical bays
     public var maxLUNCount: Int = 256         // SystemManager+0x1c4 = 0x100 (wire [6] = 0x00)
     public var maxLUNSize: UInt64 = 71_600_000_000_000 // 71.6 TB
@@ -200,12 +249,12 @@ public struct SimDeviceState: Equatable, Sendable, Codable {
 
     enum CodingKeys: String, CodingKey {
         case serial, model, firmwareVersion, name, time, gmtOffsetMinutes, bootDate, uptimeBaseSeconds
-        case localIPs, subnetMask, gateway, mtu, maxSlotCount, maxLUNCount, maxLUNSize
+        case networkPorts, localIPs, subnetMask, gateway, mtu, maxSlotCount, maxLUNCount, maxLUNSize
         case bays, volumes, diskPackFormatted, infoFlags
         case dimmingLevel, nightMode, nextUniqueLUNID
         case yellowThresholdPercent, redThresholdPercent, realtimeDataCheck, scrubType, scrubParam
         case spinDownMinutes, dualDiskRedundancy
-        case statusFlags, relayoutCount, diskPackStatus, blinkCount, inStandby
+        case statusFlags, relayoutCount, diskPackStatus, blinkCount, inStandby, powerOffArmed
         case chapEnabled, chapSecret, perLunChapSecrets, iscsiAdminUser, iscsiAdminPassword
         case eventLog, nextEventID
     }
@@ -240,10 +289,29 @@ public struct SimDeviceState: Equatable, Sendable, Codable {
         gmtOffsetMinutes = try c.decodeIfPresent(Int.self, forKey: .gmtOffsetMinutes) ?? def.gmtOffsetMinutes
         bootDate = try c.decodeIfPresent(Date?.self, forKey: .bootDate) ?? def.bootDate
         uptimeBaseSeconds = try c.decodeIfPresent(UInt32.self, forKey: .uptimeBaseSeconds) ?? def.uptimeBaseSeconds
-        localIPs = try c.decodeIfPresent([String].self, forKey: .localIPs) ?? def.localIPs
-        subnetMask = try c.decodeIfPresent(String.self, forKey: .subnetMask) ?? def.subnetMask
-        gateway = try c.decodeIfPresent(String.self, forKey: .gateway) ?? def.gateway
-        mtu = try c.decodeIfPresent(UInt16.self, forKey: .mtu) ?? def.mtu
+        if let decodedPorts = try c.decodeIfPresent([SimNetworkPort].self, forKey: .networkPorts), !decodedPorts.isEmpty {
+            var ports = Array(decodedPorts.prefix(2))
+            while ports.count < 2 {
+                ports.append(SimNetworkPort(ipAddress: "0.0.0.0", subnetMask: "0.0.0.0", gateway: "0.0.0.0", mtu: 0, label: ""))
+            }
+            networkPorts = ports
+        } else {
+            let legacyIPs = try c.decodeIfPresent([String].self, forKey: .localIPs) ?? def.localIPs
+            let legacyMask = try c.decodeIfPresent(String.self, forKey: .subnetMask) ?? def.subnetMask
+            let legacyGW = try c.decodeIfPresent(String.self, forKey: .gateway) ?? def.gateway
+            let legacyMTU = try c.decodeIfPresent(UInt16.self, forKey: .mtu) ?? def.mtu
+            networkPorts = (0..<2).map { idx in
+                let ip = idx < legacyIPs.count ? legacyIPs[idx] : "0.0.0.0"
+                let active = !ip.isEmpty && ip != "0.0.0.0"
+                return SimNetworkPort(
+                    ipAddress: ip,
+                    subnetMask: active ? legacyMask : "0.0.0.0",
+                    gateway: active && idx == 0 ? legacyGW : "0.0.0.0",
+                    mtu: active ? legacyMTU : 0,
+                    label: active ? "iSCSI Port \(idx + 1)" : ""
+                )
+            }
+        }
         maxSlotCount = try c.decodeIfPresent(Int.self, forKey: .maxSlotCount) ?? def.maxSlotCount
         maxLUNCount = try c.decodeIfPresent(Int.self, forKey: .maxLUNCount) ?? def.maxLUNCount
         maxLUNSize = try c.decodeIfPresent(UInt64.self, forKey: .maxLUNSize) ?? def.maxLUNSize
@@ -266,6 +334,7 @@ public struct SimDeviceState: Equatable, Sendable, Codable {
         diskPackStatus = try c.decodeIfPresent(UInt32.self, forKey: .diskPackStatus) ?? def.diskPackStatus
         blinkCount = try c.decodeIfPresent(Int.self, forKey: .blinkCount) ?? def.blinkCount
         inStandby = try c.decodeIfPresent(Bool.self, forKey: .inStandby) ?? def.inStandby
+        powerOffArmed = try c.decodeIfPresent(Bool.self, forKey: .powerOffArmed) ?? def.powerOffArmed
         chapEnabled = try c.decodeIfPresent(Bool.self, forKey: .chapEnabled) ?? def.chapEnabled
         chapSecret = try c.decodeIfPresent(String.self, forKey: .chapSecret) ?? def.chapSecret
         perLunChapSecrets = try c.decodeIfPresent([UInt8: String].self, forKey: .perLunChapSecrets) ?? def.perLunChapSecrets
@@ -273,6 +342,53 @@ public struct SimDeviceState: Equatable, Sendable, Codable {
         iscsiAdminPassword = try c.decodeIfPresent(String.self, forKey: .iscsiAdminPassword) ?? def.iscsiAdminPassword
         eventLog = try c.decodeIfPresent([SimEventEntry].self, forKey: .eventLog) ?? def.eventLog
         nextEventID = try c.decodeIfPresent(UInt32.self, forKey: .nextEventID) ?? def.nextEventID
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(serial, forKey: .serial)
+        try c.encode(model, forKey: .model)
+        try c.encode(firmwareVersion, forKey: .firmwareVersion)
+        try c.encode(name, forKey: .name)
+        try c.encode(time, forKey: .time)
+        try c.encode(gmtOffsetMinutes, forKey: .gmtOffsetMinutes)
+        try c.encodeIfPresent(bootDate, forKey: .bootDate)
+        try c.encode(uptimeBaseSeconds, forKey: .uptimeBaseSeconds)
+        try c.encode(networkPorts, forKey: .networkPorts)
+        try c.encode(localIPs, forKey: .localIPs)
+        try c.encode(subnetMask, forKey: .subnetMask)
+        try c.encode(gateway, forKey: .gateway)
+        try c.encode(mtu, forKey: .mtu)
+        try c.encode(maxSlotCount, forKey: .maxSlotCount)
+        try c.encode(maxLUNCount, forKey: .maxLUNCount)
+        try c.encode(maxLUNSize, forKey: .maxLUNSize)
+        try c.encode(bays, forKey: .bays)
+        try c.encode(volumes, forKey: .volumes)
+        try c.encode(diskPackFormatted, forKey: .diskPackFormatted)
+        try c.encode(infoFlags, forKey: .infoFlags)
+        try c.encode(dimmingLevel, forKey: .dimmingLevel)
+        try c.encode(nightMode, forKey: .nightMode)
+        try c.encode(nextUniqueLUNID, forKey: .nextUniqueLUNID)
+        try c.encode(yellowThresholdPercent, forKey: .yellowThresholdPercent)
+        try c.encode(redThresholdPercent, forKey: .redThresholdPercent)
+        try c.encode(realtimeDataCheck, forKey: .realtimeDataCheck)
+        try c.encode(scrubType, forKey: .scrubType)
+        try c.encode(scrubParam, forKey: .scrubParam)
+        try c.encode(spinDownMinutes, forKey: .spinDownMinutes)
+        try c.encode(dualDiskRedundancy, forKey: .dualDiskRedundancy)
+        try c.encode(statusFlags, forKey: .statusFlags)
+        try c.encode(relayoutCount, forKey: .relayoutCount)
+        try c.encode(diskPackStatus, forKey: .diskPackStatus)
+        try c.encode(blinkCount, forKey: .blinkCount)
+        try c.encode(inStandby, forKey: .inStandby)
+        try c.encode(powerOffArmed, forKey: .powerOffArmed)
+        try c.encode(chapEnabled, forKey: .chapEnabled)
+        try c.encode(chapSecret, forKey: .chapSecret)
+        try c.encode(perLunChapSecrets, forKey: .perLunChapSecrets)
+        try c.encode(iscsiAdminUser, forKey: .iscsiAdminUser)
+        try c.encode(iscsiAdminPassword, forKey: .iscsiAdminPassword)
+        try c.encode(eventLog, forKey: .eventLog)
+        try c.encode(nextEventID, forKey: .nextEventID)
     }
 
     /// Clearly distinct simulator identity & storage layout for live Dashboard
@@ -285,6 +401,10 @@ public struct SimDeviceState: Equatable, Sendable, Codable {
         var s = SimDeviceState()
         s.serial = serial
         s.name = name
+        s.networkPorts = [
+            SimNetworkPort(ipAddress: "192.168.10.42", subnetMask: "255.255.255.0", gateway: "192.168.10.1", mtu: 1500, label: "iSCSI Port 1"),
+            SimNetworkPort(ipAddress: "192.168.11.42", subnetMask: "255.255.255.0", gateway: "0.0.0.0", mtu: 1500, label: "iSCSI Port 2")
+        ]
         s.bootDate = Date()
         s.uptimeBaseSeconds = 0
         s.maxLUNSize = 16_000_000_000_000 // 16 TB
@@ -375,6 +495,7 @@ public struct SimDeviceState: Equatable, Sendable, Codable {
         if volumes.count != before {
             activeInitiators.removeValue(forKey: lunID)
             perLunChapSecrets.removeValue(forKey: lunID)
+            chapEnabled = !perLunChapSecrets.isEmpty
             recordEvent(type: 0x03, state: lunID)
             return true
         }
@@ -414,10 +535,10 @@ public struct SimDeviceState: Equatable, Sendable, Codable {
         gmtOffsetMinutes = 0
         bootDate = Date()
         uptimeBaseSeconds = 0
-        localIPs = ["192.168.2.3", "192.168.2.4"]
-        subnetMask = "255.255.255.0"
-        gateway = "192.168.2.1"
-        mtu = 1500
+        networkPorts = [
+            SimNetworkPort(ipAddress: "192.168.10.42", subnetMask: "255.255.255.0", gateway: "192.168.10.1", mtu: 1500, label: "iSCSI Port 1"),
+            SimNetworkPort(ipAddress: "192.168.11.42", subnetMask: "255.255.255.0", gateway: "0.0.0.0", mtu: 1500, label: "iSCSI Port 2")
+        ]
         volumes.removeAll()
         activeInitiators.removeAll()
         diskPackFormatted = false

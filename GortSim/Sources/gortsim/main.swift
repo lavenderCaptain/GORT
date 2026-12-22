@@ -98,7 +98,17 @@ func localIPString(_ fd: Int32) -> String? {
     return String(cString: inet_ntoa(localSin.sin_addr))
 }
 
-func openTCPListener(port: UInt16, label: String) -> Int32? {
+func ipv4Addr(_ ip: String?) -> in_addr? {
+    guard let ip, !ip.isEmpty else { return in_addr(s_addr: 0) }
+    var out = in_addr()
+    guard inet_pton(AF_INET, ip, &out) == 1 else { return nil }
+    return out
+}
+
+func openTCPListener(port: UInt16, bindIP: String? = nil, label: String) -> Int32? {
+    guard let sinAddr = ipv4Addr(bindIP) else {
+        NSLog("\(label): invalid bind IP '\(bindIP ?? "")'"); return nil
+    }
     let fd = socket(AF_INET, SOCK_STREAM, 0)
     guard fd >= 0 else { NSLog("\(label): socket() failed"); return nil }
     var yes: Int32 = 1
@@ -107,7 +117,7 @@ func openTCPListener(port: UInt16, label: String) -> Int32? {
     var addr = sockaddr_in()
     addr.sin_family = sa_family_t(AF_INET)
     addr.sin_port = port.bigEndian
-    addr.sin_addr = in_addr(s_addr: 0) // INADDR_ANY
+    addr.sin_addr = sinAddr
     let bound = withUnsafePointer(to: &addr) { p in
         p.withMemoryRebound(to: sockaddr.self, capacity: 1) { sp in
             bind(fd, sp, socklen_t(MemoryLayout<sockaddr_in>.size))
@@ -124,15 +134,17 @@ func openTCPListener(port: UInt16, label: String) -> Int32? {
 
 final class MgmtServer: @unchecked Sendable {
     let port: UInt16
+    let bindIP: String?
     let engine: SimEngine
 
-    init(port: UInt16, engine: SimEngine) {
+    init(port: UInt16, bindIP: String? = nil, engine: SimEngine) {
         self.port = port
+        self.bindIP = bindIP
         self.engine = engine
     }
 
     func serve() {
-        guard let fd = openTCPListener(port: port, label: "mgmt") else { return }
+        guard let fd = openTCPListener(port: port, bindIP: bindIP, label: "mgmt") else { return }
         while true {
             var clientAddr = sockaddr()
             var len = socklen_t(MemoryLayout<sockaddr>.size)
@@ -193,15 +205,17 @@ final class MgmtServer: @unchecked Sendable {
 
 final class HeartbeatServer: @unchecked Sendable {
     let port: UInt16
+    let bindIP: String?
     let engine: SimEngine
 
-    init(port: UInt16, engine: SimEngine) {
+    init(port: UInt16, bindIP: String? = nil, engine: SimEngine) {
         self.port = port
+        self.bindIP = bindIP
         self.engine = engine
     }
 
     func serve() {
-        guard let fd = openTCPListener(port: port, label: "heartbeat") else { return }
+        guard port > 0, let fd = openTCPListener(port: port, bindIP: bindIP, label: "heartbeat") else { return }
         while true {
             var clientAddr = sockaddr()
             var len = socklen_t(MemoryLayout<sockaddr>.size)
@@ -250,15 +264,17 @@ final class HeartbeatServer: @unchecked Sendable {
 
 final class ISCSIServer: @unchecked Sendable {
     let port: UInt16
+    let bindIP: String?
     let engine: SimEngine
 
-    init(port: UInt16, engine: SimEngine) {
+    init(port: UInt16, bindIP: String? = nil, engine: SimEngine) {
         self.port = port
+        self.bindIP = bindIP
         self.engine = engine
     }
 
     func serve() {
-        guard port > 0, let fd = openTCPListener(port: port, label: "iscsi") else { return }
+        guard port > 0, let fd = openTCPListener(port: port, bindIP: bindIP, label: "iscsi") else { return }
         while true {
             var clientAddr = sockaddr()
             var len = socklen_t(MemoryLayout<sockaddr>.size)
@@ -314,15 +330,17 @@ final class ISCSIServer: @unchecked Sendable {
 
 final class ControlHTTPServer: @unchecked Sendable {
     let port: UInt16
+    let bindIP: String?
     let engine: SimEngine
 
-    init(port: UInt16, engine: SimEngine) {
+    init(port: UInt16, bindIP: String? = nil, engine: SimEngine) {
         self.port = port
+        self.bindIP = bindIP
         self.engine = engine
     }
 
     func serve() {
-        guard port > 0, let fd = openTCPListener(port: port, label: "control") else { return }
+        guard port > 0, let fd = openTCPListener(port: port, bindIP: bindIP, label: "control") else { return }
         while true {
             var clientAddr = sockaddr()
             var len = socklen_t(MemoryLayout<sockaddr>.size)
@@ -354,14 +372,17 @@ final class ControlHTTPServer: @unchecked Sendable {
 
 final class DiscoveryServer: @unchecked Sendable {
     let port: UInt16
+    let bindIP: String?
     let engine: SimEngine
 
-    init(port: UInt16, engine: SimEngine) {
+    init(port: UInt16, bindIP: String? = nil, engine: SimEngine) {
         self.port = port
+        self.bindIP = bindIP
         self.engine = engine
     }
 
     func serve() {
+        guard port > 0, let sinAddr = ipv4Addr(bindIP) else { return }
         let fd = socket(AF_INET, SOCK_DGRAM, 0)
         guard fd >= 0 else { NSLog("discovery: socket() failed"); return }
         var yes: Int32 = 1
@@ -370,7 +391,7 @@ final class DiscoveryServer: @unchecked Sendable {
         var addr = sockaddr_in()
         addr.sin_family = sa_family_t(AF_INET)
         addr.sin_port = port.bigEndian
-        addr.sin_addr = in_addr(s_addr: 0) // INADDR_ANY
+        addr.sin_addr = sinAddr
         let bound = withUnsafePointer(to: &addr) { p in
             p.withMemoryRebound(to: sockaddr.self, capacity: 1) { sp in
                 bind(fd, sp, socklen_t(MemoryLayout<sockaddr_in>.size))
@@ -509,6 +530,7 @@ var serial: String? = nil
 var name: String? = nil
 var ips: [String] = []
 var volumeSpecs: [String] = []
+var bindAddress: String? = nil
 var liveDefaults = false
 var stateFilePath: String? = nil
 var storageDirPath: String? = nil
@@ -516,6 +538,7 @@ var storageDirPath: String? = nil
 var i = 1
 while i < args.count {
     switch args[i] {
+    case "--bind": if i + 1 < args.count { bindAddress = args[i + 1]; i += 1 }
     case "--mgmt-port": if i + 1 < args.count, let p = UInt16(args[i + 1]) { mgmtPort = p; i += 1 }
     case "--discovery-port": if i + 1 < args.count, let p = UInt16(args[i + 1]) { discPort = p; i += 1 }
     case "--heartbeat-port": if i + 1 < args.count, let p = UInt16(args[i + 1]) { hbPort = p; i += 1 }
@@ -530,7 +553,7 @@ while i < args.count {
     case "--live-defaults": liveDefaults = true
     case "--help", "-h":
         print("""
-        gortsim [--mgmt-port 5001] [--discovery-port 5002] [--heartbeat-port 5003]
+        gortsim [--bind <ip>] [--mgmt-port 5001] [--discovery-port 5002] [--heartbeat-port 5003]
                  [--iscsi-port 3260] [--control-port 5080]
                  [--serial <s>] [--name <n>] [--ip <addr>]...
                  [--volume <name>:<sizeGB>[:<usedGB>]]...
@@ -583,6 +606,9 @@ if !isValidB810iSerial(state.serial) {
 
 if !ips.isEmpty {
     state.localIPs = Array(ips.prefix(2))
+} else if let bindAddress {
+    state.localIPs = [bindAddress, "0.0.0.0"]
+    NSLog("gortsim: bound strictly to \(bindAddress) (LAN detection skipped)")
 } else if let lan = detectLanIPv4() {
     state.localIPs = [lan, "0.0.0.0"]
     NSLog("gortsim: no --ip given, defaulting portal IP to detected LAN address \(lan)")
@@ -591,11 +617,11 @@ if !ips.isEmpty {
 let diskStore = VirtualDiskStore(storageDirectory: storageDirPath.map { URL(fileURLWithPath: $0) })
 let engine = SimEngine(state: state, diskStore: diskStore, stateFileURL: stateURL)
 
-let mgmt = MgmtServer(port: mgmtPort, engine: engine)
-let disc = DiscoveryServer(port: discPort, engine: engine)
-let hb = HeartbeatServer(port: hbPort, engine: engine)
-let iscsi = ISCSIServer(port: iscsiPort, engine: engine)
-let ctrl = ControlHTTPServer(port: controlPort, engine: engine)
+let mgmt = MgmtServer(port: mgmtPort, bindIP: bindAddress, engine: engine)
+let disc = DiscoveryServer(port: discPort, bindIP: bindAddress, engine: engine)
+let hb = HeartbeatServer(port: hbPort, bindIP: bindAddress, engine: engine)
+let iscsi = ISCSIServer(port: iscsiPort, bindIP: bindAddress, engine: engine)
+let ctrl = ControlHTTPServer(port: controlPort, bindIP: bindAddress, engine: engine)
 Thread { disc.serve() }.start()
 Thread { hb.serve() }.start()
 Thread { iscsi.serve() }.start()

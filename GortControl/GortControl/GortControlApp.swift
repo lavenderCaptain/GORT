@@ -225,7 +225,7 @@ private struct MenuBarStatusPopoverView: View {
                     VStack(alignment: .leading, spacing: 1) {
                         Text(snap.settings.name)
                             .font(.headline)
-                        let hostText = store.savedHostAddress.isEmpty ? "Connected" : store.savedHostAddress
+                        let hostText = store.activeHostAddress.isEmpty ? "Connected" : store.activeHostAddress
                         Text("\(hostText) · \(snap.status.overallLED.rawValue)")
                             .font(.caption)
                             .foregroundStyle(.secondary)

@@ -472,9 +472,10 @@ public enum CdbDispatcher {
             }
             return CdbResult(data: [], sense: [])
 
-        case 0x0a: // SetCHAPPassword — requires diskPackFormatted; slice[5] is lunID!
+        case 0x0a: // SetCHAPPassword — requires diskPackFormatted + valid LUN; slice[5] is lunID!
             guard state.diskPackFormatted,
-                  let parsed = try? ESAModePageCodec.parseSetCHAP(Data(slice)) else {
+                  let parsed = try? ESAModePageCodec.parseSetCHAP(Data(slice)),
+                  state.volumes.contains(where: { $0.lunID == parsed.flag }) else {
                 return CdbResult(data: [], sense: senseInvalidCDBField())
             }
             let lunID = parsed.flag // byte [5] IS lunID on FW 2.0.1
@@ -588,17 +589,47 @@ public enum CdbDispatcher {
             state.recordEvent(type: 0x0a, state: state.dualDiskRedundancy ? 1 : 0)
             return CdbResult(data: [], sense: [])
 
-        case 0x32: // SetNetworkInfoEx — authoritative network configuration path
+        case 0x32: // SetNetworkInfoEx — authoritative per-port network configuration path
             guard let nets = try? ESAModePageCodec.parseNetworkInterfaces(Data(slice)) else {
                 return CdbResult(data: [], sense: senseInvalidCDBField())
             }
-            let active = nets.filter { $0.ipAddress != "0.0.0.0" }
-            if !active.isEmpty {
-                state.localIPs = active.prefix(2).map(\.ipAddress)
-                if active[0].subnetMask != "0.0.0.0" { state.subnetMask = active[0].subnetMask }
-                if active[0].gateway != "0.0.0.0" { state.gateway = active[0].gateway }
-                let clampedMTU = min(9000, max(1500, Int(active[0].mtu)))
-                state.mtu = UInt16(clampedMTU)
+            let active = nets.prefix(2).filter { !$0.ipAddress.isEmpty && $0.ipAddress != "0.0.0.0" }
+            guard !active.isEmpty else {
+                return CdbResult(data: [], sense: senseInvalidCDBField())
+            }
+            while state.networkPorts.count < 2 {
+                state.networkPorts.append(SimNetworkPort())
+            }
+            for idx in 0..<2 where idx < nets.count {
+                let nic = nets[idx]
+                let ip = nic.ipAddress.trimmingCharacters(in: .whitespacesAndNewlines)
+                if ip.isEmpty || ip == "0.0.0.0" {
+                    state.networkPorts[idx] = SimNetworkPort(
+                        ipAddress: "0.0.0.0",
+                        subnetMask: "0.0.0.0",
+                        gateway: "0.0.0.0",
+                        mtu: 0,
+                        label: ""
+                    )
+                } else {
+                    guard ipv4Octets(ip) != nil else {
+                        return CdbResult(data: [], sense: senseInvalidCDBField())
+                    }
+                    let prev = state.networkPorts[idx]
+                    let mask = (nic.subnetMask != "0.0.0.0" && ipv4Octets(nic.subnetMask) != nil)
+                        ? nic.subnetMask
+                        : (prev.subnetMask == "0.0.0.0" ? "255.255.255.0" : prev.subnetMask)
+                    let gw = ipv4Octets(nic.gateway) != nil ? nic.gateway : prev.gateway
+                    let clampedMTU = UInt16(min(9000, max(1500, Int(nic.mtu))))
+                    let lbl = nic.macOrName.isEmpty ? "iSCSI Port \(idx + 1)" : nic.macOrName
+                    state.networkPorts[idx] = SimNetworkPort(
+                        ipAddress: ip,
+                        subnetMask: mask,
+                        gateway: gw,
+                        mtu: clampedMTU,
+                        label: lbl
+                    )
+                }
             }
             return CdbResult(data: [], sense: [])
 
@@ -682,6 +713,7 @@ public enum CdbDispatcher {
                 }
                 state.maxLUNSize = newBytes
                 state.volumes.removeAll()
+                state.perLunChapSecrets.removeAll()
                 state.activeInitiators.removeAll()
                 state.diskPackFormatted = false
                 state.bootDate = Date()

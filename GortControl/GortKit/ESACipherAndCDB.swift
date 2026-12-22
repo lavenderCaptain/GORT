@@ -15,6 +15,7 @@ public enum ESAError: Error, Equatable, Sendable, LocalizedError {
     case gortLoginFailed(opcode: UInt8, status: UInt8)
     case gortStatusError(status: UInt8, sense: [UInt8])
     case writeBlockedInReadOnlyMode(operation: String)
+    case invalidArgument(String)
     case networkError(String)
 
     public var errorDescription: String? {
@@ -32,6 +33,8 @@ public enum ESAError: Error, Equatable, Sendable, LocalizedError {
             return String(format: "GORT command failed with status 0x%02x", status)
         case let .writeBlockedInReadOnlyMode(operation):
             return "Blocked '\(operation)': session is locked in Read-Only Safe Mode"
+        case let .invalidArgument(message):
+            return message
         case let .networkError(message):
             return "Network error: \(message)"
         }
@@ -327,7 +330,7 @@ public enum GortProtocol {
             return ResponseHeader(
                 opcode: b[8],
                 version: b[9],
-                status: b[10],
+                status: b[8] == 0x83 ? b[11] : b[10],
                 totalTransferLength: Wire.be32(b, 0x0f),
                 senseLength: Wire.be32(b, 0x1b)
             )

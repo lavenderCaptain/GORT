@@ -168,7 +168,7 @@ struct Firmware201ConformanceTests {
         #expect(snap.yellowThresholdPercent == 85 && snap.redThresholdPercent == 95)
         #expect(snap.iscsiAdminUser.isEmpty && snap.iscsiAdminPassword.isEmpty)
         #expect(snap.perLunChapSecrets.isEmpty)
-        #expect(snap.localIPs == ["192.168.2.3", "192.168.2.4"])
+        #expect(snap.localIPs == ["192.168.10.42", "192.168.11.42"])
         #expect(engine.rebootGeneration == prevReboot + 1)
         #expect(engine.diskStore.allocatedBytes(lun: 0) == 0)
 
@@ -221,7 +221,7 @@ struct Firmware201ConformanceTests {
         let after31 = engine.snapshotState()
         #expect(after31.dualDiskRedundancy == true)
         #expect(after31.spinDownMinutes == 30)
-        #expect(after31.localIPs == ["192.168.2.3", "192.168.2.4"]) // unchanged!
+        #expect(after31.localIPs == ["192.168.10.42", "192.168.11.42"]) // unchanged!
 
         // Authoritative 0x55 0x32 SetNetworkInfoEx updates IPs/mask/gw & clamps MTU <= 9000
         let ifaces = [
@@ -377,5 +377,220 @@ struct Firmware201ConformanceTests {
         }
         let badSysop = engine.handleISCSICdb(cdb: ESACDB.systemOperation(opcode: 0xfe, sequence: 0, length: 0, isDataIn: false), payload: [], lun: 0)
         #expect(badSysop.status == 2 && badSysop.sense[2] == 0x05 && badSysop.sense[0x0c] == 0x24)
+    }
+
+    @Test("SimDeviceState Codable round-trip & legacy JSON migration preserve networkPorts and powerOffArmed")
+    func statePersistenceAndLegacyMigration() throws {
+        var state = SimDeviceState.simulatorPreset()
+        state.powerOffArmed = true
+        state.networkPorts = [
+            SimNetworkPort(ipAddress: "10.10.0.11", subnetMask: "255.255.254.0", gateway: "10.10.0.1", mtu: 4000, label: "Port A"),
+            SimNetworkPort(ipAddress: "10.20.0.22", subnetMask: "255.255.0.0", gateway: "10.20.0.1", mtu: 9000, label: "Port B")
+        ]
+
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("sim_state_\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        try state.save(to: tmp)
+        let decoded = try SimDeviceState.load(from: tmp)
+        #expect(decoded.powerOffArmed == true)
+        #expect(decoded.networkPorts == state.networkPorts)
+
+        // Legacy JSON lacking `networkPorts` and `powerOffArmed` still decodes cleanly
+        let rawObj = try JSONSerialization.jsonObject(with: Data(contentsOf: tmp)) as! [String: Any]
+        var legacyObj = rawObj
+        legacyObj.removeValue(forKey: "networkPorts")
+        legacyObj.removeValue(forKey: "powerOffArmed")
+        legacyObj["localIPs"] = ["10.77.1.5", "10.77.2.6"]
+        legacyObj["subnetMask"] = "255.255.255.128"
+        legacyObj["gateway"] = "10.77.1.1"
+        legacyObj["mtu"] = 9000
+        let legacyData = try JSONSerialization.data(withJSONObject: legacyObj)
+        let dec = JSONDecoder()
+        dec.dateDecodingStrategy = .iso8601
+        let migrated = try dec.decode(SimDeviceState.self, from: legacyData)
+        #expect(migrated.powerOffArmed == false)
+        #expect(migrated.networkPorts[0].ipAddress == "10.77.1.5")
+        #expect(migrated.networkPorts[0].subnetMask == "255.255.255.128")
+        #expect(migrated.networkPorts[0].gateway == "10.77.1.1")
+        #expect(migrated.networkPorts[0].mtu == 9000)
+        #expect(migrated.networkPorts[1].ipAddress == "10.77.2.6")
+        #expect(migrated.networkPorts[1].gateway == "0.0.0.0")
+    }
+
+    @Test("0x55 0x32 independent Port 1/2 config, disabling Port 1 preserves Port 2 slot, all-zero rejected")
+    func networkPortsIndependentUpdateAndDisable() throws {
+        let engine = SimEngine(state: .simulatorPreset())
+        let t = LoopbackTransport(engine: engine)
+        try t.login()
+
+        // Disabling Port 1 (0.0.0.0) while configuring Port 2 must keep Port 2 in slot 1 (not shift to slot 0)
+        let ifaces = [
+            ESANetworkInterfaceInfo(id: 0, ipAddress: "0.0.0.0", subnetMask: "0.0.0.0", gateway: "0.0.0.0", mtu: 0, macOrName: ""),
+            ESANetworkInterfaceInfo(id: 1, ipAddress: "10.88.2.20", subnetMask: "255.255.0.0", gateway: "10.88.0.1", mtu: 4500, macOrName: "Data 2")
+        ]
+        let p = ESAModePageCodec.generateNetworkInterfaces(ifaces)
+        try t.dataOut(cdb: ESACDB.modeSelect10(subPage: 0x32, payloadLength: UInt16(p.count)), payload: p)
+
+        let snap = engine.snapshotState()
+        #expect(snap.networkPorts[0].ipAddress == "0.0.0.0")
+        #expect(snap.networkPorts[0].mtu == 0)
+        #expect(snap.networkPorts[1].ipAddress == "10.88.2.20")
+        #expect(snap.networkPorts[1].subnetMask == "255.255.0.0")
+        #expect(snap.networkPorts[1].gateway == "10.88.0.1")
+        #expect(snap.networkPorts[1].mtu == 4500)
+
+        let readBack = try ESAModePageCodec.parseNetworkInterfaces(try t.modeSense(subPage: 0x32, payloadSize: 0x148))
+        #expect(readBack[0].ipAddress == "0.0.0.0")
+        #expect(readBack[1].ipAddress == "10.88.2.20")
+        #expect(readBack[1].mtu == 4500)
+
+        // Setting BOTH ports to 0.0.0.0 must be rejected with 0x05/0x24
+        let bothZero = ESAModePageCodec.generateNetworkInterfaces([
+            ESANetworkInterfaceInfo(id: 0, ipAddress: "0.0.0.0", subnetMask: "0.0.0.0", gateway: "0.0.0.0", mtu: 0, macOrName: ""),
+            ESANetworkInterfaceInfo(id: 1, ipAddress: "0.0.0.0", subnetMask: "0.0.0.0", gateway: "0.0.0.0", mtu: 0, macOrName: "")
+        ])
+        #expect(throws: ESAError.self) {
+            try t.dataOut(cdb: ESACDB.modeSelect10(subPage: 0x32, payloadLength: UInt16(bothZero.count)), payload: bothZero)
+        }
+        #expect(engine.snapshotState().networkPorts[1].ipAddress == "10.88.2.20")
+    }
+
+    @Test("0x55 0x31 spin-down toggle (30 -> 0 -> 15) sets/clears feature bit 0x2 cleanly")
+    func spinDownToggleBit2() throws {
+        let engine = SimEngine(state: .simulatorPreset())
+        let t = LoopbackTransport(engine: engine)
+        try t.login()
+
+        func makeOpt2(mask: UInt64, delay: UInt16) -> Data {
+            ESAModePageCodec.generateOptions2(
+                featureStatesMask: mask,
+                spinDownDelayMinutes: delay,
+                port1IP: "0.0.0.0",
+                port1Mask: "0.0.0.0",
+                port1Gateway: "0.0.0.0",
+                port1MTU: 0,
+                port2IP: "0.0.0.0",
+                port2Mask: "0.0.0.0",
+                port2Gateway: "0.0.0.0",
+                port2MTU: 0
+            )
+        }
+
+        // Turn ON (30m)
+        let on30 = makeOpt2(mask: 0x03, delay: 30)
+        try t.dataOut(cdb: ESACDB.modeSelect10(subPage: 0x31, payloadLength: UInt16(on30.count)), payload: on30)
+        var parsed = try ESAModePageCodec.parseOptions2(try t.modeSense(subPage: 0x31, payloadSize: 0x200))
+        #expect((parsed.featureStatesMask & 0x03) == 0x03)
+        #expect(parsed.spinDownDelayMinutes == 30)
+
+        // Turn OFF (0m)
+        let off = makeOpt2(mask: 0x01, delay: 0)
+        try t.dataOut(cdb: ESACDB.modeSelect10(subPage: 0x31, payloadLength: UInt16(off.count)), payload: off)
+        parsed = try ESAModePageCodec.parseOptions2(try t.modeSense(subPage: 0x31, payloadSize: 0x200))
+        #expect((parsed.featureStatesMask & 0x03) == 0x01)
+        #expect(parsed.spinDownDelayMinutes == 0)
+
+        // Turn ON (15m)
+        let on15 = makeOpt2(mask: 0x03, delay: 15)
+        try t.dataOut(cdb: ESACDB.modeSelect10(subPage: 0x31, payloadLength: UInt16(on15.count)), payload: on15)
+        parsed = try ESAModePageCodec.parseOptions2(try t.modeSense(subPage: 0x31, payloadSize: 0x200))
+        #expect((parsed.featureStatesMask & 0x03) == 0x03)
+        #expect(parsed.spinDownDelayMinutes == 15)
+    }
+
+    @Test("0xea 0x0f resizeLUNs wipes diskStore/volumes/CHAP/initiators, marks unformatted, bumps rebootGeneration, rejects 0 TiB")
+    func resizeLUNsFullSideEffects() throws {
+        var state = SimDeviceState.simulatorPreset()
+        state.perLunChapSecrets = [0: "chap0", 1: "chap1"]
+        state.activeInitiators = [0: [SimInitiatorSession(iqn: "iqn.test:init", ip: "192.168.10.99")]]
+        let engine = SimEngine(state: state)
+        engine.diskStore.write(lun: 0, lba: 5, data: [UInt8](repeating: 0x77, count: 512), capacityBytes: 2_000_000_000_000)
+        let prevReboot = engine.rebootGeneration
+        let t = LoopbackTransport(engine: engine)
+        try t.login()
+
+        // 0 TiB is rejected with INVALID FIELD
+        let zeroPayload = Data([0, 0, 0, 0])
+        #expect(throws: ESAError.self) {
+            try t.dataOut(cdb: ESACDB.systemOperation(opcode: ESASysOp.resizeLUNs.rawValue, sequence: 1, length: 4, isDataIn: false), payload: zeroPayload)
+        }
+
+        // Valid 8 TiB global resize
+        var p = [UInt8](repeating: 0, count: 4)
+        Wire.putBE32(&p, 0, 8)
+        try t.dataOut(cdb: ESACDB.systemOperation(opcode: ESASysOp.resizeLUNs.rawValue, sequence: 2, length: 4, isDataIn: false), payload: Data(p))
+
+        let snap = engine.snapshotState()
+        #expect(snap.maxLUNSize == UInt64(8) << 40)
+        #expect(!snap.diskPackFormatted)
+        #expect(snap.volumes.isEmpty)
+        #expect(snap.perLunChapSecrets.isEmpty)
+        #expect(snap.activeInitiators.isEmpty)
+        #expect(engine.rebootGeneration == prevReboot + 1)
+        #expect(engine.diskStore.allocatedBytes(lun: 0) == 0)
+    }
+
+    @Test("0xea 0x17 powerOff + 0xea 0x0d standby arms powerOffArmed & enters standby; 0xea 0x03 clears both")
+    func powerOffStandbyRestartState() throws {
+        let engine = SimEngine(state: .simulatorPreset())
+        let t = LoopbackTransport(engine: engine)
+        try t.login()
+
+        try t.dataOut(cdb: ESACDB.systemOperation(opcode: ESASysOp.powerOffESA.rawValue, sequence: 1, length: 1, isDataIn: false), payload: Data([0]))
+        #expect(engine.snapshotState().powerOffArmed == true)
+        #expect(engine.snapshotState().inStandby == false)
+
+        try t.dataOut(cdb: ESACDB.systemOperation(opcode: ESASysOp.standbyESA.rawValue, sequence: 2, length: 1, isDataIn: false), payload: Data([0]))
+        #expect(engine.snapshotState().powerOffArmed == true)
+        #expect(engine.snapshotState().inStandby == true)
+
+        // While in standby, iSCSIMSFilterCommandWhenNotActive rejects 0xea sysops with NOT READY (0x02/0x04)
+        let blocked = engine.handleISCSICdb(cdb: ESACDB.systemOperation(opcode: ESASysOp.restartESA.rawValue, sequence: 3, length: 1, isDataIn: false), payload: [0], lun: 0)
+        #expect(blocked.status == 2 && blocked.sense[2] == 0x02 && blocked.sense[0x0c] == 0x04)
+
+        // When controller wakes / is not in standby, restart (0xea 0x03) clears powerOffArmed cleanly
+        engine.withState { $0.inStandby = false }
+        let r = engine.handleISCSICdb(cdb: ESACDB.systemOperation(opcode: ESASysOp.restartESA.rawValue, sequence: 4, length: 1, isDataIn: false), payload: [0], lun: 0)
+        #expect(r.status == 0)
+        #expect(engine.snapshotState().powerOffArmed == false)
+        #expect(engine.snapshotState().inStandby == false)
+    }
+
+    @Test("0x55 0x0a SetCHAPPassword & 0x55 0x0b SetSingleInitiator surface in 0xea 0x83 [0x108] flags and reject unknown LUN")
+    func chapAndSingleInitiatorSurfaceInEx2Flags() throws {
+        let engine = SimEngine(state: .simulatorPreset())
+        let t = LoopbackTransport(engine: engine)
+        try t.login()
+
+        // Default preset: singleInitiator=true (0x02), no CHAP (0x00)
+        var ex2 = try ESAModePageCodec.parseLUNInfoEx2([try t.sysopDataIn(opcode: 0x83, length: ESAModePageCodec.lunInfoEx2BatchBytes)])
+        #expect(ex2[0].chapEnabled == false && ex2[0].singleInitiator == true)
+        #expect(ex2[1].chapEnabled == false && ex2[1].singleInitiator == true)
+
+        // Enable CHAP on LUN 1 and disable Single-Initiator on LUN 0
+        let chapSet = ESAModePageCodec.generateSetCHAP(lunID: 1, secret: "SimChapSecret!")
+        try t.dataOut(cdb: ESACDB.modeSelect10(subPage: 0x0a, payloadLength: UInt16(chapSet.count)), payload: chapSet)
+        let siOff = ESAModePageCodec.generateSetSingleInitiator(lunID: 0, enforce: false)
+        try t.dataOut(cdb: ESACDB.modeSelect10(subPage: 0x0b, payloadLength: UInt16(siOff.count)), payload: siOff)
+
+        let rawEx2 = Array(try t.sysopDataIn(opcode: 0x83, length: ESAModePageCodec.lunInfoEx2BatchBytes))
+        #expect((rawEx2[3 + 0x108] & 0x03) == 0x00)            // LUN 0: multi-host, no CHAP
+        #expect((rawEx2[3 + 0x11d + 0x108] & 0x03) == 0x03)    // LUN 1: single-initiator + CHAP
+
+        ex2 = try ESAModePageCodec.parseLUNInfoEx2([Data(rawEx2)])
+        #expect(ex2[0].chapEnabled == false && ex2[0].singleInitiator == false)
+        #expect(ex2[1].chapEnabled == true && ex2[1].singleInitiator == true)
+
+        // Clear CHAP on LUN 1 with empty secret
+        let chapClear = ESAModePageCodec.generateSetCHAP(lunID: 1, secret: "")
+        try t.dataOut(cdb: ESACDB.modeSelect10(subPage: 0x0a, payloadLength: UInt16(chapClear.count)), payload: chapClear)
+        ex2 = try ESAModePageCodec.parseLUNInfoEx2([try t.sysopDataIn(opcode: 0x83, length: ESAModePageCodec.lunInfoEx2BatchBytes)])
+        #expect(ex2[1].chapEnabled == false)
+
+        // Unknown LUN on 0x55 0x0a rejected with CHECK CONDITION 0x05/0x24
+        let badChap = ESAModePageCodec.generateSetCHAP(lunID: 99, secret: "NoSuchLUN")
+        #expect(throws: ESAError.self) {
+            try t.dataOut(cdb: ESACDB.modeSelect10(subPage: 0x0a, payloadLength: UInt16(badChap.count)), payload: badChap)
+        }
     }
 }
